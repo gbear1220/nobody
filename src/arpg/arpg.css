@@ -845,6 +845,10 @@ body,
   pointer-events: none;
 }
 
+.mob-ww-drawer-btn {
+  display: none;
+}
+
 /* 6 Whirlwind Auxiliary Essence Sockets — ONE CLEAN HORIZONTAL ROW! */
 .essence-rack {
   display: flex;
@@ -1203,9 +1207,11 @@ body,
   background: linear-gradient(90deg, #f0cf7b, #d69c36);
 }
 
-/* Floating Touch Joystick (Mobile Only) */
+/* Floating Touch Joystick (Mobile Only — centered cleanly under touching finger!) */
 .joy-base {
   position: fixed;
+  left: -56px;
+  top: -56px;
   width: 112px;
   height: 112px;
   border-radius: 50%;
@@ -1213,7 +1219,6 @@ body,
   background: radial-gradient(circle, rgba(20, 21, 28, 0.52), rgba(8, 9, 13, 0.22));
   opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, -50%);
   transition: opacity 0.12s ease;
 }
 
@@ -1223,12 +1228,13 @@ body,
   position: absolute;
   top: 50%;
   left: 50%;
+  margin-left: -22px;
+  margin-top: -22px;
   width: 44px;
   height: 44px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #f1dcb1, #614820);
   border: 1px solid #fff0cc;
-  transform: translate(-50%, -50%);
 }
 
 /* ==========================================================================
@@ -1279,62 +1285,113 @@ body,
     width: min(300px, 84vw);
   }
 
+  /* Mobile Ergonomic Layout:
+     - Bottom-Left: Big 68x68 Whirlwind Attack Key (hold to spin, tap to inspect applied upgrades!)
+     - Bottom-Center: Bone Dragon HP Orb Statue
+     - Bottom-Right: Compact D (Potion) & F (Roll)
+     - 6-Socket Skill Row HIDDEN by default (opens cleanly inside popup when tapping Whirlwind!) */
   .hud-bottom {
+    position: fixed;
+    inset: 0;
     left: 0;
     right: 0;
+    bottom: 0;
     transform: none;
-    justify-content: center;
-    align-items: center;
-    padding: 0 4px;
+    display: block;
+    pointer-events: none;
   }
 
   .hp-orb-wrap {
-    width: 78px;
-    height: 78px;
-    margin-right: -8px;
-    margin-bottom: 0;
+    position: fixed;
+    left: 50%;
+    bottom: calc(10px + var(--safe-b));
+    transform: translateX(-50%);
+    width: 82px;
+    height: 82px;
+    margin: 0;
+    pointer-events: auto;
   }
 
-  .hp-orb-text { font-size: 12px; }
-  .hp-orb-text small { font-size: 7px; }
+  .hp-orb-text { font-size: 13px; }
+  .hp-orb-text small { font-size: 7.5px; }
 
   .skill-dock {
-    padding: 6px 8px 6px 12px;
-    gap: 4px;
+    display: contents;
+    background: none;
+    border: none;
+    box-shadow: none;
+    padding: 0;
   }
 
-  .skill-slot {
-    width: 34px;
-    height: 34px;
+  .skill-dock::before,
+  .skill-dock::after,
+  .dock-sep,
+  .essence-rack {
+    display: none !important;
   }
 
   .skill-slot.primary-slot {
-    width: 38px;
-    height: 38px;
+    position: fixed;
+    left: calc(16px + var(--safe-l));
+    bottom: calc(18px + var(--safe-b));
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    border: 2px solid var(--gold);
+    box-shadow:
+      inset 0 0 14px rgba(0, 0, 0, 0.78),
+      0 0 0 3px rgba(9, 10, 14, 0.85),
+      0 0 18px rgba(198, 165, 104, 0.38),
+      0 8px 24px rgba(0, 0, 0, 0.92);
+    pointer-events: auto;
+    z-index: 8;
   }
 
-  .dock-sep {
-    height: 26px;
-    margin: 0 2px;
+  .mob-ww-drawer-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    position: fixed;
+    left: calc(18px + var(--safe-l));
+    bottom: calc(92px + var(--safe-b));
+    padding: 3px 9px;
+    font-family: var(--font-kr);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--bone);
+    cursor: pointer;
+    pointer-events: auto;
+    z-index: 9;
   }
 
-  .essence-rack {
-    gap: 3px;
+  .mob-ww-drawer-btn b {
+    color: var(--gold-hi);
+    font-weight: 800;
   }
 
-  .essence-socket {
-    width: 24px;
-    height: 24px;
+  #arpg-slot-d {
+    position: fixed;
+    right: calc(70px + var(--safe-r));
+    bottom: calc(22px + var(--safe-b));
+    width: 46px;
+    height: 46px;
+    pointer-events: auto;
+    z-index: 8;
   }
 
-  .essence-rank-badge {
-    font-size: 8px;
-    line-height: 9px;
-    padding: 0 2px;
+  #arpg-slot-f {
+    position: fixed;
+    right: calc(16px + var(--safe-r));
+    bottom: calc(22px + var(--safe-b));
+    width: 46px;
+    height: 46px;
+    pointer-events: auto;
+    z-index: 8;
   }
 
   .inspect-popup {
-    bottom: calc(84px + var(--safe-b));
+    left: 50% !important;
+    bottom: calc(126px + var(--safe-b));
   }
 
   .draft-grid {

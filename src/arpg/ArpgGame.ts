@@ -300,6 +300,10 @@ export class ArpgGame {
   private hpNumEl!: HTMLElement;
   private hpOrbBtn!: HTMLButtonElement;
   private wwSlotBtn!: HTMLButtonElement;
+  private wwMobCountEl!: HTMLElement;
+  private wwTouchPointerId: number | null = null;
+  private wwTouchDownTs = 0;
+  private lastTouchWwTs = 0;
   private potionBtn!: HTMLButtonElement;
   private potionMaskEl!: HTMLElement;
   private potionCdEl!: HTMLElement;
@@ -560,7 +564,8 @@ export class ArpgGame {
           </button>
 
           <div class="skill-dock soul-panel" id="arpg-skill-dock">
-            <button type="button" class="skill-slot primary-slot" id="arpg-slot-ww" aria-label="쌍도끼 휠윈드 상세">
+            <button type="button" class="mob-ww-drawer-btn soul-panel" id="arpg-ww-mob-btn" aria-label="적용된 휠윈드 강화 보기">강화 <b id="arpg-ww-mob-count">0/6</b></button>
+            <button type="button" class="skill-slot primary-slot" id="arpg-slot-ww" aria-label="쌍도끼 휠윈드">
               <img class="slot-art" src="/assets/arpg/ui/icon-q.png" alt="쌍도끼 휠윈드" />
               <span class="slot-key">RMB</span>
             </button>
@@ -611,6 +616,15 @@ export class ArpgGame {
     this.hpNumEl = this.uiEl.querySelector('#arpg-hp-num')!;
     this.hpOrbBtn = this.uiEl.querySelector('#arpg-hp-orb')!;
     this.wwSlotBtn = this.uiEl.querySelector('#arpg-slot-ww')!;
+    this.wwMobCountEl = this.uiEl.querySelector('#arpg-ww-mob-count')!;
+    const wwMobBtn = this.uiEl.querySelector<HTMLButtonElement>('#arpg-ww-mob-btn')!;
+    wwMobBtn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      this.audio.ensureUnlocked();
+      this.audio.playUiClick();
+      this.toggleInspectPopup('ww', this.wwSlotBtn);
+    });
     this.potionBtn = this.uiEl.querySelector('#arpg-slot-d')!;
     this.potionMaskEl = this.uiEl.querySelector('#arpg-d-mask')!;
     this.potionCdEl = this.uiEl.querySelector('#arpg-d-cd')!;
@@ -635,24 +649,36 @@ export class ArpgGame {
       this.toggleInspectPopup('hp', this.hpOrbBtn);
     });
 
-    // Desktop click on skill slots opens Soulslike Detail Popup; Mobile touch triggers skill directly!
+    // Desktop click on Whirlwind opens Detail Popup;
+    // Mobile touch: Hold = Spin immediately (multi-touch safe with drag joystick!), Quick Tap (<220ms) = Toggle Applied Upgrades Popup!
     this.wwSlotBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.audio.ensureUnlocked();
-      if (e.pointerType === 'touch') {
+      if (e.pointerType !== 'mouse') {
         e.preventDefault();
+        this.wwTouchPointerId = e.pointerId;
+        this.wwTouchDownTs = performance.now();
         this.qKeyDown = true;
         this.destructChop.active = false;
       }
     });
-    const stopWw = () => {
+    const endTouchWw = (e: PointerEvent) => {
+      if (this.wwTouchPointerId === null || e.pointerId !== this.wwTouchPointerId) return;
+      const heldMs = performance.now() - this.wwTouchDownTs;
+      this.wwTouchPointerId = null;
       this.qKeyDown = false;
+      this.lastTouchWwTs = performance.now();
+      if (e.type === 'pointerup' && heldMs < 450) {
+        this.audio.playUiClick();
+        this.toggleInspectPopup('ww', this.wwSlotBtn);
+      }
     };
-    this.wwSlotBtn.addEventListener('pointerup', stopWw);
-    this.wwSlotBtn.addEventListener('pointerleave', stopWw);
-    this.wwSlotBtn.addEventListener('pointercancel', stopWw);
+    window.addEventListener('pointerup', endTouchWw);
+    window.addEventListener('pointercancel', endTouchWw);
+
     this.wwSlotBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (performance.now() - this.lastTouchWwTs < 500) return;
       this.audio.playUiClick();
       this.toggleInspectPopup('ww', this.wwSlotBtn);
     });
@@ -660,13 +686,14 @@ export class ArpgGame {
     this.potionBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.audio.ensureUnlocked();
-      if (e.pointerType === 'touch') {
+      if (e.pointerType !== 'mouse') {
         e.preventDefault();
         this.castPotion();
       }
     });
     this.potionBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if ((e as PointerEvent).pointerType && (e as PointerEvent).pointerType !== 'mouse') return;
       this.audio.playUiClick();
       this.toggleInspectPopup('d', this.potionBtn);
     });
@@ -674,13 +701,14 @@ export class ArpgGame {
     this.rollBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.audio.ensureUnlocked();
-      if (e.pointerType === 'touch') {
+      if (e.pointerType !== 'mouse') {
         e.preventDefault();
         this.castRoll();
       }
     });
     this.rollBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if ((e as PointerEvent).pointerType && (e as PointerEvent).pointerType !== 'mouse') return;
       this.audio.playUiClick();
       this.toggleInspectPopup('f', this.rollBtn);
     });
@@ -707,7 +735,18 @@ export class ArpgGame {
 
   private bindControls(): void {
     const canvas = this.renderer.domElement;
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Block browser right-click context menu EVERYWHERE in the game viewport (canvas + HUD + modals!)
+    const blockContext = (e: Event) => e.preventDefault();
+    document.addEventListener('contextmenu', blockContext, { capture: true });
+    window.addEventListener('contextmenu', blockContext);
+
+    // Dismiss any open skill popup when starting a touch drag on the field
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' && this.mode === 'play') {
+        this.closeInspectPopup();
+        this.audio.ensureUnlocked();
+      }
+    });
 
     canvas.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
@@ -1002,7 +1041,11 @@ export class ArpgGame {
     this.closeInspectPopup();
     this.renderEssenceRack();
     this.refreshTierBadge();
-    this.showBanner('잊혀진 지하묘역', '좌클릭 이동 · 우클릭 휠윈드로 모험가를 처치하고 진화하라');
+    const isTouchView = window.matchMedia('(pointer: coarse), (max-width: 860px)').matches;
+    this.showBanner(
+      '잊혀진 지하묘역',
+      isTouchView ? '화면 드래그로 이동 · 좌하단 버튼으로 휠윈드!' : '좌클릭 이동 · 우클릭 휠윈드로 모험가를 처치하고 진화하라',
+    );
     this.mode = 'play';
   }
 
@@ -1283,6 +1326,10 @@ export class ArpgGame {
         this.toggleInspectPopup(`ess:${idx}`, btn);
       });
     });
+
+    if (this.wwMobCountEl) {
+      this.wwMobCountEl.textContent = `${this.essenceSockets.length}/6`;
+    }
   }
 
   private toggleInspectPopup(key: Exclude<InspectKey, null>, anchorEl: HTMLElement): void {
@@ -1344,11 +1391,12 @@ export class ArpgGame {
               })
               .join('');
 
+      const isTouchView = window.matchMedia('(pointer: coarse), (max-width: 860px)').matches;
       bodyHtml = `
         <div class="pop-head">
           <img class="pop-icon" src="/assets/arpg/ui/icon-q.png" alt="쌍도끼 휠윈드" />
           <div class="pop-title-col">
-            <div class="pop-kicker">주력 스킬 · 우클릭 / Q 유지</div>
+            <div class="pop-kicker">${isTouchView ? '주력 스킬 · 좌하단 버튼 유지' : '주력 스킬 · 우클릭 / Q 유지'}</div>
             <div class="pop-title">쌍도끼 휠윈드</div>
             <div class="pop-sub">${st.subtitle}</div>
           </div>
@@ -1876,6 +1924,7 @@ export class ArpgGame {
   private fixedUpdate(dt: number): void {
     this.elapsed += dt;
     this.frameCounter++;
+    this.input.modalOpen = this.mode !== 'play';
 
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;

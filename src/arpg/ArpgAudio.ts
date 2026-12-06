@@ -63,9 +63,14 @@ export class ArpgAudio {
   private master: GainNode | null = null;
   private dryBus: GainNode | null = null;
   private reverbBus: GainNode | null = null;
+  private caveReverbBus: GainNode | null = null;
   private buffers = new Map<SfxKey, AudioBuffer>();
   private loadingStarted = false;
   private ambienceNode: AudioBufferSourceNode | null = null;
+  private bgmStarted = false;
+  private bgmTimer: number | null = null;
+  private echoTimer: number | null = null;
+  private bgmStep = 0;
   private muted = false;
   private lastHitTs = 0;
 
@@ -101,6 +106,18 @@ export class ArpgAudio {
       this.reverbBus.gain.value = 0.22;
       convolver.connect(this.reverbBus);
       this.reverbBus.connect(this.master);
+
+      // Deep Cathedral Cavern Reverb (2.1s lush dark tail for dungeon ambience, water drips & Diablo 1 BGM!)
+      const caveConv = this.ctx.createConvolver();
+      caveConv.buffer = this.buildCryptImpulse(this.ctx, 2.1, 2.2);
+      const caveFilter = this.ctx.createBiquadFilter();
+      caveFilter.type = 'lowpass';
+      caveFilter.frequency.value = 2100;
+      this.caveReverbBus = this.ctx.createGain();
+      this.caveReverbBus.gain.value = 0.55;
+      caveConv.connect(caveFilter);
+      caveFilter.connect(this.caveReverbBus);
+      this.caveReverbBus.connect(this.master);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -157,18 +174,239 @@ export class ArpgAudio {
 
   public startAmbience(): void {
     this.ensureUnlocked();
-    if (!this.ctx || !this.master || this.ambienceNode) return;
-    const buf = this.buffers.get('dungeon_ambience');
-    if (!buf) return;
+    if (!this.ctx || !this.master) return;
+
+    // 1. Subterranean stone dungeon wind bed (dungeon_ambience.ogg)
+    if (!this.ambienceNode) {
+      const buf = this.buffers.get('dungeon_ambience');
+      if (buf) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 2400;
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0.34;
+        src.connect(lp);
+        lp.connect(gain);
+        gain.connect(this.master);
+        src.start();
+        this.ambienceNode = src;
+      }
+    }
+
+    // 2. Diablo 1-Inspired Tense Dark Dungeon BGM + Reverberant Crypt Echoes!
+    if (!this.bgmStarted) {
+      this.bgmStarted = true;
+      this.startDungeonDroneAndBgm();
+      this.scheduleNextCryptEcho();
+    }
+  }
+
+  private startDungeonDroneAndBgm(): void {
+    if (!this.ctx || !this.master || !this.caveReverbBus) return;
+    const ctx = this.ctx;
+
+    // Subtle brooding dark cathedral drone pad (D2 + A2, ultra-low unobtrusive tension!)
+    const droneFilter = ctx.createBiquadFilter();
+    droneFilter.type = 'lowpass';
+    droneFilter.frequency.value = 240;
+    const droneGain = ctx.createGain();
+    droneGain.gain.value = 0.055;
+
+    // Slow breathing LFO on the drone filter so the dungeon feels alive & ominous
+    const breathLfo = ctx.createOscillator();
+    breathLfo.type = 'sine';
+    breathLfo.frequency.value = 0.085;
+    const breathDepth = ctx.createGain();
+    breathDepth.gain.value = 95;
+    breathLfo.connect(breathDepth);
+    breathDepth.connect(droneFilter.frequency);
+    breathLfo.start();
+
+    for (const [freq, detune] of [[73.42, -5], [73.42, 6], [110.0, -3], [146.83, 4]] as Array<[number, number]>) {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      osc.detune.value = detune;
+      osc.connect(droneFilter);
+      osc.start();
+    }
+    droneFilter.connect(droneGain);
+    droneGain.connect(this.master);
+    droneGain.connect(this.caveReverbBus);
+
+    // Sparse, haunting Diablo 1 Dungeon-style plucked acoustic/gothic strings in D Phrygian!
+    // (D3, Eb3, F3, G3, A3, Bb3, C#4, D4 — iconic dark minor-second suspense, never intrusive!)
+    const motifFreqs = [
+      146.83, // D3
+      155.56, // Eb3 (haunting Phrygian b2)
+      146.83, // D3
+      220.0,  // A3
+      233.08, // Bb3
+      220.0,  // A3
+      174.61, // F3
+      155.56, // Eb3
+      146.83, // D3
+      0,      // Breath / silence
+      293.66, // D4
+      277.18, // C#4 (harmonic minor tension)
+      220.0,  // A3
+      174.61, // F3
+      155.56, // Eb3
+      0,      // Breath / silence
+    ];
+
+    const playNextNote = () => {
+      if (!this.ctx || !this.caveReverbBus || !this.master) return;
+      if (!this.muted && this.ctx.state === 'running') {
+        const freq = motifFreqs[this.bgmStep % motifFreqs.length];
+        this.bgmStep++;
+        if (freq > 0) {
+          this.playGothicPluck(freq, 0.068 + Math.random() * 0.022);
+          // Occasional soft low fifth bass resonance on D3 downbeats
+          if (this.bgmStep % 8 === 1) {
+            this.playGothicPluck(73.42, 0.085);
+          }
+        }
+        // Very subtle distant dungeon drum pulse on phrase turns
+        if (this.bgmStep % 10 === 0) {
+          this.playSubThump(64, 34, 0.42, 0.14);
+        }
+      }
+      if (this.bgmTimer !== null) clearTimeout(this.bgmTimer);
+      const nextMs = 1550 + Math.random() * 1450;
+      this.bgmTimer = window.setTimeout(playNextNote, nextMs);
+    };
+
+    if (this.bgmTimer !== null) clearTimeout(this.bgmTimer);
+    this.bgmTimer = window.setTimeout(playNextNote, 900);
+  }
+
+  private playGothicPluck(freq: number, volume: number): void {
+    if (!this.ctx || !this.master || !this.caveReverbBus) return;
+    const t = this.ctx.currentTime;
+
+    // Warm dark-guitar / harp pluck (fundamental + damped 2nd harmonic through warm lowpass)
+    const osc1 = this.ctx.createOscillator();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(freq, t);
+
+    const osc2 = this.ctx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(freq * 2, t);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(freq * 5.2, t);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(220, freq * 1.4), t + 1.4);
+
+    const g1 = this.ctx.createGain();
+    g1.gain.setValueAtTime(0.0001, t);
+    g1.gain.linearRampToValueAtTime(volume, t + 0.018);
+    g1.gain.exponentialRampToValueAtTime(0.0005, t + 2.4);
+
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(volume * 0.32, t);
+    g2.gain.exponentialRampToValueAtTime(0.0005, t + 0.65);
+
+    osc1.connect(filter);
+    osc2.connect(g2);
+    g2.connect(filter);
+    filter.connect(g1);
+
+    // Light dry + deep cathedral cave reverb tail!
+    g1.connect(this.master);
+    g1.connect(this.caveReverbBus);
+
+    osc1.start(t);
+    osc2.start(t);
+    osc1.stop(t + 2.5);
+    osc2.stop(t + 0.7);
+  }
+
+  private scheduleNextCryptEcho(): void {
+    if (this.echoTimer !== null) clearTimeout(this.echoTimer);
+    const delayMs = 3400 + Math.random() * 4800;
+    this.echoTimer = window.setTimeout(() => {
+      if (this.ctx && !this.muted && this.ctx.state === 'running' && this.caveReverbBus) {
+        const roll = Math.random();
+        if (roll < 0.52) {
+          this.playCavernWaterDrip();
+        } else if (roll < 0.84) {
+          this.playCryptDraftSigh();
+        } else {
+          this.playDistantStoneEcho();
+        }
+      }
+      this.scheduleNextCryptEcho();
+    }, delayMs);
+  }
+
+  /** Eerie subterranean water droplet echoing inside the stone catacomb */
+  private playCavernWaterDrip(): void {
+    if (!this.ctx || !this.caveReverbBus) return;
+    const t = this.ctx.currentTime;
+    const base = 1150 + Math.random() * 680;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.62, t + 0.025);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.42, t + 0.075);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.052, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0004, t + 0.12);
+
+    osc.connect(g);
+    g.connect(this.caveReverbBus);
+    osc.start(t);
+    osc.stop(t + 0.14);
+  }
+
+  /** Hollow cold draft sweeping down a distant dark hallway */
+  private playCryptDraftSigh(): void {
+    if (!this.ctx || !this.caveReverbBus) return;
+    const nb = this.getWhiteNoiseBuffer();
+    if (!nb) return;
+    const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    src.loop = true;
-    const gain = this.ctx.createGain();
-    gain.gain.value = 0.22;
-    src.connect(gain);
-    gain.connect(this.master);
-    src.start();
-    this.ambienceNode = src;
+    src.buffer = nb;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(220 + Math.random() * 140, t);
+    bp.frequency.exponentialRampToValueAtTime(135, t + 1.1);
+    bp.Q.value = 3.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.075, t + 0.42);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 1.15);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.caveReverbBus);
+    src.start(t);
+    src.stop(t + 1.18);
+  }
+
+  /** Faint distant subterranean rumble / stone shift */
+  private playDistantStoneEcho(): void {
+    if (!this.ctx || !this.caveReverbBus) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(86 + Math.random() * 24, t);
+    osc.frequency.exponentialRampToValueAtTime(42, t + 0.65);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.07, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0004, t + 0.72);
+    osc.connect(g);
+    g.connect(this.caveReverbBus);
+    osc.start(t);
+    osc.stop(t + 0.75);
   }
 
   private playSample(
