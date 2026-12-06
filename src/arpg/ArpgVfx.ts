@@ -89,15 +89,17 @@ export class ArpgVfx {
   private readonly telegraphs: TelegraphHandle[] = [];
   private readonly dummy = new THREE.Object3D();
 
-  // Dynamic 3D Swept Blade Ribbon (tracks real sword socket!)
-  private readonly trailSegments = 12;
-  private readonly trailBaseHist: THREE.Vector3[] = [];
-  private readonly trailTipHist: THREE.Vector3[] = [];
-  private readonly trailGeo: THREE.BufferGeometry;
-  private readonly trailMat: THREE.MeshBasicMaterial;
-  private readonly trailMesh: THREE.Mesh;
-  private trailCount = 0;
-  private trailFade = 0;
+  // Dual 3D Swept Axe Blade Ribbons (Slot 0 = Right Axe, Slot 1 = Left Axe!)
+  private readonly trailSegments = 14;
+  private readonly trails: Array<{
+    baseHist: THREE.Vector3[];
+    tipHist: THREE.Vector3[];
+    geo: THREE.BufferGeometry;
+    mat: THREE.MeshBasicMaterial;
+    mesh: THREE.Mesh;
+    count: number;
+    fade: number;
+  }> = [];
 
   // Dynamic brief impact flash PointLight for juicy melee crits & slams!
   private readonly impactLight: THREE.PointLight;
@@ -196,40 +198,45 @@ export class ArpgVfx {
     this.shadowMesh.frustumCulled = false;
     scene.add(this.shadowMesh);
 
-    // 4. True 3D Swept Sword Blade Ribbon!
-    for (let i = 0; i < this.trailSegments; i++) {
-      this.trailBaseHist.push(new THREE.Vector3());
-      this.trailTipHist.push(new THREE.Vector3());
+    // 4. Dual 3D Swept Axe Blade Ribbons (Right & Left Hands!)
+    for (let slot = 0; slot < 2; slot++) {
+      const baseHist: THREE.Vector3[] = [];
+      const tipHist: THREE.Vector3[] = [];
+      for (let i = 0; i < this.trailSegments; i++) {
+        baseHist.push(new THREE.Vector3());
+        tipHist.push(new THREE.Vector3());
+      }
+      const geo = new THREE.BufferGeometry();
+      const vertCount = this.trailSegments * 2;
+      const positions = new Float32Array(vertCount * 3);
+      const colors = new Float32Array(vertCount * 3);
+      const indices: number[] = [];
+      for (let i = 0; i < this.trailSegments - 1; i++) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, b, c, b, d, c);
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.setIndex(indices);
+      const mat = new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      mesh.renderOrder = 12;
+      scene.add(mesh);
+      this.trails.push({ baseHist, tipHist, geo, mat, mesh, count: 0, fade: 0 });
     }
-    this.trailGeo = new THREE.BufferGeometry();
-    const vertCount = this.trailSegments * 2;
-    const positions = new Float32Array(vertCount * 3);
-    const colors = new Float32Array(vertCount * 3);
-    const indices: number[] = [];
-    for (let i = 0; i < this.trailSegments - 1; i++) {
-      const a = i * 2;
-      const b = a + 1;
-      const c = a + 2;
-      const d = a + 3;
-      indices.push(a, b, c, b, d, c);
-    }
-    this.trailGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    this.trailGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    this.trailGeo.setIndex(indices);
-    this.trailMat = new THREE.MeshBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    this.trailMesh = new THREE.Mesh(this.trailGeo, this.trailMat);
-    this.trailMesh.frustumCulled = false;
-    this.trailMesh.visible = false;
-    this.trailMesh.renderOrder = 12;
-    scene.add(this.trailMesh);
 
     // 5. Dynamic Impact PointLight Flash
     this.impactLight = new THREE.PointLight(0xffb85c, 0, 9, 1.5);
@@ -250,44 +257,48 @@ export class ArpgVfx {
     return new THREE.CanvasTexture(c);
   }
 
-  /** Push a new world-space sword [hilt, tip] sample into the live 3D swept blade ribbon */
-  public pushBladeTrail(base: THREE.Vector3, tip: THREE.Vector3, colorHex: number): void {
+  /** Push a new world-space axe [hilt, tip] sample into slot 0 (right) or slot 1 (left) swept ribbon */
+  public pushBladeTrail(base: THREE.Vector3, tip: THREE.Vector3, colorHex: number, slot: 0 | 1 = 0): void {
+    const tr = this.trails[slot];
+    if (!tr) return;
     for (let i = this.trailSegments - 1; i > 0; i--) {
-      this.trailBaseHist[i].copy(this.trailBaseHist[i - 1]);
-      this.trailTipHist[i].copy(this.trailTipHist[i - 1]);
+      tr.baseHist[i].copy(tr.baseHist[i - 1]);
+      tr.tipHist[i].copy(tr.tipHist[i - 1]);
     }
-    this.trailBaseHist[0].copy(base);
-    this.trailTipHist[0].copy(tip);
-    this.trailCount = Math.min(this.trailSegments, this.trailCount + 1);
-    this.trailFade = 1.0;
+    tr.baseHist[0].copy(base);
+    tr.tipHist[0].copy(tip);
+    tr.count = Math.min(this.trailSegments, tr.count + 1);
+    tr.fade = 1.0;
 
-    if (this.trailCount < 2) return;
-    this.rebuildBladeTrailMesh(colorHex);
+    if (tr.count < 2) return;
+    this.rebuildBladeTrailMesh(tr, colorHex);
   }
 
   public clearBladeTrail(): void {
-    this.trailCount = 0;
-    this.trailFade = 0;
-    this.trailMesh.visible = false;
+    for (const tr of this.trails) {
+      tr.count = 0;
+      tr.fade = 0;
+      tr.mesh.visible = false;
+    }
   }
 
-  private rebuildBladeTrailMesh(colorHex: number): void {
-    const pos = this.trailGeo.getAttribute('position') as THREE.BufferAttribute;
-    const col = this.trailGeo.getAttribute('color') as THREE.BufferAttribute;
+  private rebuildBladeTrailMesh(tr: ArpgVfx['trails'][number], colorHex: number): void {
+    const pos = tr.geo.getAttribute('position') as THREE.BufferAttribute;
+    const col = tr.geo.getAttribute('color') as THREE.BufferAttribute;
     const edgeColor = new THREE.Color(colorHex);
     const coreColor = new THREE.Color(0xfff5e0);
 
     for (let i = 0; i < this.trailSegments; i++) {
-      const idx = Math.min(i, this.trailCount - 1);
-      const b = this.trailBaseHist[idx];
-      const t = this.trailTipHist[idx];
-      const fade = Math.max(0, 1 - i / Math.max(2, this.trailCount - 1));
+      const idx = Math.min(i, tr.count - 1);
+      const b = tr.baseHist[idx];
+      const t = tr.tipHist[idx];
+      const fade = Math.max(0, 1 - i / Math.max(2, tr.count - 1));
       const f2 = fade * fade;
 
       pos.setXYZ(i * 2, b.x, b.y, b.z);
       pos.setXYZ(i * 2 + 1, t.x, t.y, t.z);
 
-      col.setXYZ(i * 2, edgeColor.r * f2 * 0.4, edgeColor.g * f2 * 0.4, edgeColor.b * f2 * 0.4);
+      col.setXYZ(i * 2, edgeColor.r * f2 * 0.36, edgeColor.g * f2 * 0.36, edgeColor.b * f2 * 0.36);
       col.setXYZ(
         i * 2 + 1,
         (edgeColor.r * 0.55 + coreColor.r * 0.45) * f2,
@@ -297,7 +308,7 @@ export class ArpgVfx {
     }
     pos.needsUpdate = true;
     col.needsUpdate = true;
-    this.trailMesh.visible = true;
+    tr.mesh.visible = true;
   }
 
   public spawnSprite(opts: {
@@ -862,13 +873,15 @@ export class ArpgVfx {
   }
 
   public update(dt: number, camera: THREE.Camera): void {
-    // Fade sword ribbon smoothly once active swing ends
-    if (this.trailFade > 0) {
-      this.trailFade = Math.max(0, this.trailFade - dt * 5.5);
-      this.trailMat.opacity = this.trailFade * 0.85;
-      if (this.trailFade <= 0) {
-        this.trailMesh.visible = false;
-        this.trailCount = 0;
+    // Fade dual swept axe ribbons smoothly once spin/chop ends
+    for (const tr of this.trails) {
+      if (tr.fade > 0) {
+        tr.fade = Math.max(0, tr.fade - dt * 6.5);
+        tr.mat.opacity = tr.fade * 0.88;
+        if (tr.fade <= 0) {
+          tr.mesh.visible = false;
+          tr.count = 0;
+        }
       }
     }
 

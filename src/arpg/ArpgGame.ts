@@ -4,7 +4,7 @@ import { InputManager } from '@/engine/InputManager';
 import { FloatingTextLayer } from '@/ui/FloatingTextLayer';
 import { ArpgAudio } from './ArpgAudio';
 import { ArpgVfx, VFX_TILE, type LootBeamHandle } from './ArpgVfx';
-import { ArpgAssetBank, type AnimKey, type SpawnedActor } from './CharacterRig';
+import { ArpgAssetBank, type SpawnedActor } from './CharacterRig';
 import {
   buildCatacombMap,
   cellToWorld,
@@ -24,16 +24,13 @@ import {
   DUO_RESONANCES,
   ENEMY_ARCHETYPES,
   ESSENCE_POOL,
+  getWhirlwindStage,
   HERO_BASE_STATS,
-  HERO_STARTER_WEAPON,
-  RARITY_COLORS,
-  WEAPON_LOOT_POOL,
+  HERO_DUAL_AXE_LOADOUT,
   type DnaFamily,
   type DuoResonanceDef,
   type EnemyArchetype,
   type EssenceId,
-  type ItemRarity,
-  type WeaponItem,
 } from './types';
 import './arpg.css';
 
@@ -99,15 +96,6 @@ interface HeroProjectile {
   hitIds: Set<number>;
 }
 
-interface DroppedLoot {
-  id: number;
-  item: WeaponItem;
-  x: number;
-  z: number;
-  beam: LootBeamHandle;
-  weaponMesh: THREE.Object3D | null;
-}
-
 interface DroppedEssence {
   id: number;
   family: DnaFamily;
@@ -122,20 +110,19 @@ interface EssenceSocketState {
   rank: number;
 }
 
-interface SwingState {
+/** Single crisp 1-hit chop ONLY when left-clicking an interactive destructible object! */
+interface DestructChopState {
   active: boolean;
-  step: number; // 0 = horiz cleave, 1 = overhead chop, 2 = jump-slam finisher
   elapsed: number;
   impactTime: number;
   totalTime: number;
   impactFired: boolean;
   facing: number;
-  lungeSpeed: number;
-  targetEnemyId: number | null;
-  targetDestructId: number | null;
+  targetDestructId: number;
 }
 
 interface WhirlwindComputedStats {
+  evolutionPower: number;
   radius: number;
   radiusMult: number;
   spinRateMult: number;
@@ -155,7 +142,6 @@ interface WhirlwindComputedStats {
 }
 
 type ClickTarget =
-  | { kind: 'enemy'; id: number }
   | { kind: 'destruct'; id: number }
   | { kind: 'essence'; id: number }
   | { kind: 'point'; x: number; z: number }
@@ -196,7 +182,7 @@ export class ArpgGame {
   private mode: 'loading' | 'title' | 'play' | 'modal' | 'dead' | 'victory' = 'loading';
   private elapsed = 0;
 
-  // Hero State (Single Signature Skill Skeleton Warrior: Lv 1 Bare-Bones -> Lv 2 Whirlwind Awakening -> 6 DNA Essence Sockets)
+  // Permanent Dual-Axe Viking Skeleton Warrior (ZERO item swaps — 100% Whirlwind Evolution!)
   private heroActor: SpawnedActor | null = null;
   private heroX = 0;
   private heroZ = 0;
@@ -205,13 +191,11 @@ export class ArpgGame {
   private heroMaxHp = HERO_BASE_STATS.maxHp;
   private heroLevel = 1;
   private heroXp = 0;
-  private nextLevelXp = 65; // First Scouting Party (Footman 35 + Ranger 38 = 73 XP) triggers Lv 2 Awakening!
+  private nextLevelXp = 70;
   private heroGold = 0;
-  private heroWeapon: WeaponItem = { ...HERO_STARTER_WEAPON };
   private defeatedParties = new Set<string>();
 
-  // Signature Skill & DNA Essence Evolution State
-  private whirlwindUnlocked = false;
+  // DNA Essence Evolution Sockets (Max 6 distinct Essences, each Rank 1..3)
   private essenceSockets: EssenceSocketState[] = [];
   private familyKills: Record<DnaFamily, number> = { melee: 0, ranged: 0, magic: 0 };
   private pendingModalChoices: Array<() => void> = [];
@@ -220,7 +204,9 @@ export class ArpgGame {
   private potionCd = 0;
   private rollCd = 0;
 
-  // Input / Click-to-Attack / Channeling State
+  // Strict Input Hierarchy:
+  //  - LMB = Movement ONLY (plus single 1-hit chop ONLY on interactive destructible objects)
+  //  - RMB / Q = Whirlwind (IMMEDIATELY overrides LMB move when pressed while holding LMB!)
   private lmbDown = false;
   private rmbDown = false;
   private qKeyDown = false;
@@ -232,28 +218,20 @@ export class ArpgGame {
   private hoveredDestructId: number | null = null;
   private hoverRing: THREE.Mesh;
 
-  // Frame-Synced 3-Hit Melee Combo State
-  private swing: SwingState = {
+  // Single 1-Hit Interactive Destructible Chop (ONLY for barrels/crates/pots/chests — NEVER enemies!)
+  private destructChop: DestructChopState = {
     active: false,
-    step: 0,
     elapsed: 0,
     impactTime: 0.16,
-    totalTime: 0.56,
+    totalTime: 0.42,
     impactFired: false,
     facing: 0,
-    lungeSpeed: 0,
-    targetEnemyId: null,
-    targetDestructId: null,
+    targetDestructId: -1,
   };
-  private comboStep = 0;
-  private comboResetTimer = 0;
-  private attackCooldown = 0;
-  private heroHitstopTimer = 0;
   private hurtGrace = 0;
-  private essencePickupDelay = 0;
   private stepSoundTimer = 0;
 
-  // Active Whirlwind & Mutation Timers
+  // Active Whirlwind & Progressive Evolution Timers
   private isChannelingWhirlwind = false;
   private whirlwindTickTimer = 0;
   private whirlwindTickCount = 0;
@@ -261,6 +239,7 @@ export class ArpgGame {
   private thunderArcTimer = 0;
   private flamePatchTickTimer = 0;
   private cryoBlastTimer = 0;
+  private windSlipTimer = 0;
 
   // Active 360° Combat Roll State (F)
   private rollState: { active: boolean; elapsed: number; duration: number; dirX: number; dirZ: number; dustTimer: number } = {
@@ -272,7 +251,7 @@ export class ArpgGame {
     dustTimer: 0,
   };
 
-  // Camera & Visceral Screen Punch
+  // Camera & Screen Punch
   private camX = 0;
   private camZ = 0;
   private camShake = 0;
@@ -287,10 +266,8 @@ export class ArpgGame {
   private enemies: ActiveEnemy[] = [];
   private projectiles: EnemyProjectile[] = [];
   private heroProjectiles: HeroProjectile[] = [];
-  private loots: DroppedLoot[] = [];
   private essences: DroppedEssence[] = [];
   private nextEntityId = 1;
-  private nearbyLoot: DroppedLoot | null = null;
   private readonly fogGrid = new Uint8Array(MAP_ROWS * MAP_COLS);
   private frameCounter = 0;
   private lastRoomName = '지하묘역 초입';
@@ -320,7 +297,6 @@ export class ArpgGame {
   private hpFillEl!: HTMLElement;
   private hpNumEl!: HTMLElement;
   private wwSlotBtn!: HTMLButtonElement;
-  private wwLockTagEl!: HTMLElement;
   private potionBtn!: HTMLButtonElement;
   private potionMaskEl!: HTMLElement;
   private potionCdEl!: HTMLElement;
@@ -328,8 +304,7 @@ export class ArpgGame {
   private rollMaskEl!: HTMLElement;
   private rollCdEl!: HTMLElement;
   private essenceRackEl!: HTMLElement;
-  private weaponPlaqueEl!: HTMLElement;
-  private lootPillEl!: HTMLElement;
+  private stagePlaqueEl!: HTMLElement;
   private bannerEl!: HTMLElement;
   private bannerTimer = 0;
   private modalEl!: HTMLElement;
@@ -356,8 +331,7 @@ export class ArpgGame {
     this.renderer.domElement.className = 'arpg-canvas';
     rootEl.appendChild(this.renderer.domElement);
 
-    // 2. Diablo 1 Light Radius & Deep Catacomb Darkness!
-    // Ortho camera sits 27.82u from focus -> Fog(30.5, 47.0) keeps 0% washout on hero while outer rooms plunge into brooding ink!
+    // 2. Diablo 1 Light Radius & Deep Catacomb Darkness
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x040407);
     this.scene.fog = new THREE.Fog(0x050509, 30.5, 47.0);
@@ -379,12 +353,12 @@ export class ArpgGame {
     this.sunLight.shadow.bias = -0.0004;
     this.scene.add(this.sunLight, this.sunLight.target);
 
-    // Warm Diablo 1 Hero Light Radius (carves crisp golden torch pool out of pitch-dark stone crypt!)
+    // Warm Diablo 1 Hero Light Radius
     this.heroLight = new THREE.PointLight(0xffa64d, 10.5, 14.8, 1.48);
     this.heroLight.position.set(0, 3.25, 0);
     this.scene.add(this.heroLight);
 
-    // Target Hover / Click Ground Ring
+    // Hover Ring (for Enemies target plate & Destructible interaction)
     const ringGeo = new THREE.RingGeometry(0.68, 0.86, 28);
     ringGeo.rotateX(-Math.PI / 2);
     this.hoverRing = new THREE.Mesh(
@@ -402,12 +376,12 @@ export class ArpgGame {
     this.fxCtx = this.fxCanvas.getContext('2d')!;
     this.floatingText = new FloatingTextLayer(this.fxCanvas);
 
-    // 4. 100% 3D World, VFX & True Diablo 2 5-Layer Volumetric Tornado Cyclone!
+    // 4. 100% 3D World, Dual-Trail VFX & Progressive 5-Stage 3D Tornado Cyclone
     this.world = new DungeonWorld(this.scene);
     this.vfx = new ArpgVfx(this.scene);
     this.cyclone = new WhirlwindCyclone3D(this.scene);
 
-    // 5. Build Focused Gothic Diablo UI & Bind PC/Mobile Controls
+    // 5. Focused Single-Skill Gothic UI & Input Bindings
     this.buildUi();
     this.input = new InputManager({
       touchZone: this.renderer.domElement,
@@ -447,8 +421,8 @@ export class ArpgGame {
       paletteId: 'skel_warrior',
       scale: 1.0,
       eyeGlowHex: 0xff6230,
-      rightWeapon: this.heroWeapon.rightAsset,
-      leftWeapon: this.heroWeapon.leftAsset,
+      rightWeapon: HERO_DUAL_AXE_LOADOUT.rightAsset,
+      leftWeapon: HERO_DUAL_AXE_LOADOUT.leftAsset,
       castShadow: true,
       uniqueMaterial: true,
     });
@@ -488,8 +462,8 @@ export class ArpgGame {
   }
 
   // =========================================================================
-  // Focused Gothic Diablo UI:
-  //   [Blood Orb] + [LMB | RMB(휠윈드) | D | F  ||  6 Essence Sockets] + [Illustrated Weapon Plaque]
+  // Focused Pure-Whirlwind Gothic UI (ZERO Items / ZERO LMB Basic Attack Slot!)
+  //   [Blood Orb] + [RMB/Q 휠윈드 | D 회복 | F 구르기 | 6 Essence Sockets] + [Whirlwind Evolution Plaque]
   // =========================================================================
   private buildUi(): void {
     const vig = document.createElement('div');
@@ -507,18 +481,18 @@ export class ArpgGame {
       <section class="arpg-title" id="arpg-title" hidden>
         <div class="title-top">
           <img class="title-crest" src="/assets/arpg/ui/icon-crest.png" alt="" />
-          <span class="title-kicker">SINGLE-SKILL EVOLUTION · DARK ARPG</span>
+          <span class="title-kicker">DUAL-AXE WHIRLWIND EVOLUTION · DARK ARPG</span>
           <h1 class="title-logo">NOBODY</h1>
           <div class="title-divider"></div>
-          <div class="title-sub">맨몸 해골에서 폭풍의 군주로 — 휠윈드 DNA 진화 액션</div>
+          <div class="title-sub">아이템 없는 순수 진화 — 쌍도끼 회전에서 대재앙 폭풍까지</div>
         </div>
         <div class="title-bottom">
           <div class="title-key-hint">
-            <span><b>좌클릭</b> 이동 · 3연타 검격 · 파괴</span>
-            <span><b>우클릭 / Q</b> 휠윈드 (Lv.2 각성)</span>
+            <span><b>좌클릭</b> 이동 · 오브젝트 파괴</span>
+            <span><b>우클릭 / Q</b> 쌍도끼 휠윈드 (이동 중 즉시 발동)</span>
             <span><b>D</b> 영혼 회복</span>
             <span><b>F</b> 360° 구르기</span>
-            <span><b>정수 흡수</b> 모험가 처치 → 휠윈드 진화</span>
+            <span><b>DNA 정수</b> 모험가 처치 → 휠윈드 단계 진화</span>
           </div>
           <button type="button" class="play-cta" id="arpg-start-btn">지하묘역 각성</button>
         </div>
@@ -528,7 +502,7 @@ export class ArpgGame {
         <div class="hud-tl">
           <div class="room-head">
             <div class="room-title" id="arpg-room-title">지하묘역 초입</div>
-            <span class="hero-tier-badge" id="arpg-tier-badge">Lv.1 맨몸 해골</span>
+            <span class="hero-tier-badge" id="arpg-tier-badge">Lv.1 쌍도끼 해골</span>
           </div>
           <div class="status-row">
             <span>금화 <b id="arpg-gold">0</b></span>
@@ -565,7 +539,6 @@ export class ArpgGame {
         </div>
 
         <div class="zone-banner" id="arpg-banner" hidden></div>
-        <div class="loot-pill" id="arpg-loot-pill" hidden></div>
 
         <div class="joy-base" id="arpg-joy-base"><div class="joy-knob" id="arpg-joy-knob"></div></div>
 
@@ -576,19 +549,13 @@ export class ArpgGame {
               <div class="hp-orb-shine"></div>
             </div>
             <img class="hp-orb-frame" src="/assets/arpg/ui/orb-border.png" alt="" />
-            <div class="hp-orb-text"><span id="arpg-hp-num">230</span><small>HP</small></div>
+            <div class="hp-orb-text"><span id="arpg-hp-num">240</span><small>HP</small></div>
           </div>
 
           <div class="skill-dock" id="arpg-skill-dock">
-            <button type="button" class="skill-slot" id="arpg-slot-lmb" title="기본 3연타 검격 (좌클릭)">
-              <img class="slot-art" src="/assets/arpg/ui/icon-lmb.png" alt="기본 공격" />
-              <span class="slot-key">LMB</span>
-            </button>
-
-            <button type="button" class="skill-slot locked" id="arpg-slot-ww" title="주력기: 뼈 휠윈드 (Lv.2 각성 · 우클릭 / Q 유지)">
-              <img class="slot-art" src="/assets/arpg/ui/icon-q.png" alt="뼈 휠윈드" />
+            <button type="button" class="skill-slot" id="arpg-slot-ww" title="주력기: 쌍도끼 휠윈드 (우클릭 / Q 유지)">
+              <img class="slot-art" src="/assets/arpg/ui/icon-q.png" alt="쌍도끼 휠윈드" />
               <span class="slot-key">RMB</span>
-              <span class="slot-lock-tag" id="arpg-ww-lock">Lv.2</span>
             </button>
 
             <div class="dock-sep"></div>
@@ -612,7 +579,7 @@ export class ArpgGame {
             <div class="essence-rack" id="arpg-essence-rack" aria-label="휠윈드 DNA 정수 소켓"></div>
           </div>
 
-          <div class="weapon-plaque" id="arpg-weapon-plaque"></div>
+          <div class="weapon-plaque" id="arpg-stage-plaque"></div>
         </div>
       </section>
 
@@ -639,7 +606,6 @@ export class ArpgGame {
     this.hpFillEl = this.uiEl.querySelector('#arpg-hp-fill')!;
     this.hpNumEl = this.uiEl.querySelector('#arpg-hp-num')!;
     this.wwSlotBtn = this.uiEl.querySelector('#arpg-slot-ww')!;
-    this.wwLockTagEl = this.uiEl.querySelector('#arpg-ww-lock')!;
     this.potionBtn = this.uiEl.querySelector('#arpg-slot-d')!;
     this.potionMaskEl = this.uiEl.querySelector('#arpg-d-mask')!;
     this.potionCdEl = this.uiEl.querySelector('#arpg-d-cd')!;
@@ -647,31 +613,17 @@ export class ArpgGame {
     this.rollMaskEl = this.uiEl.querySelector('#arpg-f-mask')!;
     this.rollCdEl = this.uiEl.querySelector('#arpg-f-cd')!;
     this.essenceRackEl = this.uiEl.querySelector('#arpg-essence-rack')!;
-    this.weaponPlaqueEl = this.uiEl.querySelector('#arpg-weapon-plaque')!;
-    this.lootPillEl = this.uiEl.querySelector('#arpg-loot-pill')!;
+    this.stagePlaqueEl = this.uiEl.querySelector('#arpg-stage-plaque')!;
     this.bannerEl = this.uiEl.querySelector('#arpg-banner')!;
     this.modalEl = this.uiEl.querySelector('#arpg-modal')!;
     this.muteBtnEl = this.uiEl.querySelector('#arpg-mute-btn')!;
-
-    // Wire Dock Action Buttons (supports mobile touch + desktop clicks!)
-    this.uiEl.querySelector('#arpg-slot-lmb')!.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.audio.ensureUnlocked();
-      this.triggerBasicAttackButton();
-    });
 
     this.wwSlotBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.audio.ensureUnlocked();
-      if (!this.whirlwindUnlocked) {
-        this.spawnLabel('Lv.2 달성 시 휠윈드 각성!', this.heroX, 2.3, this.heroZ, '#e8c982', 1.05);
-        return;
-      }
       this.qKeyDown = true;
-      this.swing.active = false;
-      this.clickTarget = null;
+      this.destructChop.active = false;
     });
     const stopWw = () => {
       this.qKeyDown = false;
@@ -718,31 +670,57 @@ export class ArpgGame {
     canvas.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch') return;
       this.updateCursorRaycast(e.clientX, e.clientY);
+      if (this.mode === 'play') {
+        // Sync chorded mouse buttons bitmask (PointerEvents doesn't emit pointerdown/up on chorded 2nd button!)
+        const rightNow = (e.buttons & 2) !== 0;
+        const leftNow = (e.buttons & 1) !== 0;
+        if (rightNow && !this.rmbDown) {
+          this.rmbDown = true;
+          this.destructChop.active = false;
+        } else if (!rightNow && this.rmbDown) {
+          this.rmbDown = false;
+          if (leftNow && this.cursorValid) {
+            this.clickTarget = { kind: 'point', x: this.cursorWorldX, z: this.cursorWorldZ };
+          }
+        }
+        this.lmbDown = leftNow;
+      }
     });
 
-    canvas.addEventListener('pointerdown', (e) => {
-      if (this.mode !== 'play' || e.pointerType === 'touch') return;
+    // Use native mousedown/mouseup for PC mouse so chorded inputs (Hold LMB -> Press RMB!) ALWAYS fire immediately!
+    canvas.addEventListener('mousedown', (e) => {
+      if (this.mode !== 'play') return;
       this.audio.ensureUnlocked();
       this.updateCursorRaycast(e.clientX, e.clientY);
 
       if (e.button === 0) {
         this.lmbDown = true;
-        this.handleLeftClickAction();
-      } else if (e.button === 2) {
-        if (!this.whirlwindUnlocked) {
-          this.spawnLabel('Lv.2 각성 필요!', this.heroX, 2.25, this.heroZ, '#e8c982', 1.0);
-          return;
+        // Strict Input Hierarchy: if RMB/Q Whirlwind is ALREADY active, LMB does not interrupt Whirlwind!
+        if (!this.rmbDown && !this.qKeyDown) {
+          this.handleLeftClickAction();
         }
-        // Zero-lag instant cancel from LMB swing into 3D Volumetric Tornado Whirlwind!
+      } else if (e.button === 2) {
+        // Strict Input Hierarchy: Pressing RMB while ALREADY holding LMB IMMEDIATELY triggers Whirlwind!
         this.rmbDown = true;
-        this.swing.active = false;
-        this.clickTarget = null;
+        this.destructChop.active = false;
       }
     });
 
-    window.addEventListener('pointerup', (e) => {
+    window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.lmbDown = false;
-      if (e.button === 2) this.rmbDown = false;
+      if (e.button === 2) {
+        this.rmbDown = false;
+        // If LMB is still held when releasing RMB, smoothly resume walking toward cursor!
+        if (this.lmbDown && this.cursorValid) {
+          this.clickTarget = { kind: 'point', x: this.cursorWorldX, z: this.cursorWorldZ };
+        }
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      this.lmbDown = false;
+      this.rmbDown = false;
+      this.qKeyDown = false;
     });
 
     window.addEventListener('keydown', (e) => {
@@ -750,31 +728,28 @@ export class ArpgGame {
         if (e.code === 'Digit1' && this.pendingModalChoices[0]) this.pendingModalChoices[0]();
         else if (e.code === 'Digit2' && this.pendingModalChoices[1]) this.pendingModalChoices[1]();
         else if (e.code === 'Digit3' && this.pendingModalChoices[2]) this.pendingModalChoices[2]();
-        else if (e.code === 'Enter' && this.pendingModalChoices.length === 1) this.pendingModalChoices[0]();
         return;
       }
       if (this.mode !== 'play') return;
       this.audio.ensureUnlocked();
 
       if (e.code === 'KeyQ') {
-        if (!this.whirlwindUnlocked) {
-          if (!e.repeat) this.spawnLabel('Lv.2 각성 필요!', this.heroX, 2.25, this.heroZ, '#e8c982', 1.0);
-          return;
-        }
         this.qKeyDown = true;
-        this.swing.active = false;
-        this.clickTarget = null;
+        this.destructChop.active = false;
       } else if (e.code === 'KeyD' && !e.repeat) {
         this.castPotion();
       } else if (e.code === 'KeyF' && !e.repeat) {
         this.castRoll();
-      } else if ((e.code === 'KeyG' || e.code === 'Space') && !e.repeat) {
-        if (this.nearbyLoot) this.equipLoot(this.nearbyLoot);
       }
     });
 
     window.addEventListener('keyup', (e) => {
-      if (e.code === 'KeyQ') this.qKeyDown = false;
+      if (e.code === 'KeyQ') {
+        this.qKeyDown = false;
+        if (this.lmbDown && this.cursorValid) {
+          this.clickTarget = { kind: 'point', x: this.cursorWorldX, z: this.cursorWorldZ };
+        }
+      }
     });
   }
 
@@ -791,53 +766,52 @@ export class ArpgGame {
       this.cursorValid = true;
     }
 
-    // Precision 3D ray-to-body-center target picking
     this.hoveredEnemyId = null;
     this.hoveredDestructId = null;
     if (!this.cursorValid) return;
 
-    let bestDist = 1.35;
+    // Hovering destructible objects (clickable for single 1-hit chop!)
+    let bestD = 1.25;
+    for (const d of this.world.destructibles) {
+      if (!d.alive) continue;
+      this.tmpVecA.set(d.x, 0.55, d.z);
+      const rayDist = Math.sqrt(this.raycaster.ray.distanceSqToPoint(this.tmpVecA));
+      const floorDist = Math.hypot(d.x - this.cursorWorldX, d.z - this.cursorWorldZ);
+      const dist = Math.min(rayDist, floorDist);
+      if (dist < d.radius + 0.65 && dist < bestD) {
+        bestD = dist;
+        this.hoveredDestructId = d.id;
+      }
+    }
+
+    // Hovering enemies only updates the top target HP plate (LMB never basic-attacks enemies!)
+    let bestE = 1.35;
     for (const e of this.enemies) {
       if (e.dead) continue;
       this.tmpVecA.set(e.x, 0.95 * e.archetype.scale, e.z);
       const rayDist = Math.sqrt(this.raycaster.ray.distanceSqToPoint(this.tmpVecA));
       const floorDist = Math.hypot(e.x - this.cursorWorldX, e.z - this.cursorWorldZ);
       const d = Math.min(rayDist, floorDist);
-      if (d < e.archetype.radius + 0.72 && d < bestDist) {
-        bestDist = d;
+      if (d < e.archetype.radius + 0.72 && d < bestE) {
+        bestE = d;
         this.hoveredEnemyId = e.id;
-      }
-    }
-    if (this.hoveredEnemyId === null) {
-      let bestD = 1.25;
-      for (const d of this.world.destructibles) {
-        if (!d.alive) continue;
-        this.tmpVecA.set(d.x, 0.55, d.z);
-        const rayDist = Math.sqrt(this.raycaster.ray.distanceSqToPoint(this.tmpVecA));
-        const floorDist = Math.hypot(d.x - this.cursorWorldX, d.z - this.cursorWorldZ);
-        const dist = Math.min(rayDist, floorDist);
-        if (dist < d.radius + 0.65 && dist < bestD) {
-          bestD = dist;
-          this.hoveredDestructId = d.id;
-        }
       }
     }
   }
 
   private handleLeftClickAction(): void {
     if (!this.cursorValid) return;
-    if (this.hoveredEnemyId !== null) {
-      this.clickTarget = { kind: 'enemy', id: this.hoveredEnemyId };
-      return;
-    }
+
+    // 1. Clicking an interactive destructible object -> walk up & 1-hit chop!
     if (this.hoveredDestructId !== null) {
       this.clickTarget = { kind: 'destruct', id: this.hoveredDestructId };
       return;
     }
-    // Click on dropped DNA Essence Crystal to walk over & absorb
+
+    // 2. Clicking a dropped DNA Essence Crystal -> walk over & absorb!
     for (const es of this.essences) {
       if (Math.hypot(es.x - this.cursorWorldX, es.z - this.cursorWorldZ) < 1.35) {
-        if (this.whirlwindUnlocked && Math.hypot(es.x - this.heroX, es.z - this.heroZ) < 3.2) {
+        if (Math.hypot(es.x - this.heroX, es.z - this.heroZ) < 3.2) {
           this.collectEssence(es);
           return;
         }
@@ -845,15 +819,8 @@ export class ArpgGame {
         return;
       }
     }
-    // Click on dropped weapon loot to equip
-    for (const l of this.loots) {
-      if (Math.hypot(l.x - this.cursorWorldX, l.z - this.cursorWorldZ) < 1.3) {
-        if (Math.hypot(l.x - this.heroX, l.z - this.heroZ) < 3.2) {
-          this.equipLoot(l);
-          return;
-        }
-      }
-    }
+
+    // 3. Otherwise LMB is PURE MOVEMENT (never basic-attacks enemies!)
     this.clickTarget = { kind: 'point', x: this.cursorWorldX, z: this.cursorWorldZ };
     this.vfx.spawnSprite({
       tile: VFX_TILE.CIRCLE_02,
@@ -866,20 +833,6 @@ export class ArpgGame {
       life: 0.25,
       flat: true,
     });
-  }
-
-  private triggerBasicAttackButton(): void {
-    const nearEnemy = this.findNearestEnemy(6.5);
-    if (nearEnemy) {
-      this.clickTarget = { kind: 'enemy', id: nearEnemy.id };
-      return;
-    }
-    const nearDestruct = this.findNearestDestructible(4.5);
-    if (nearDestruct) {
-      this.clickTarget = { kind: 'destruct', id: nearDestruct.id };
-      return;
-    }
-    this.beginMeleeSwing(this.heroFacing, null, null);
   }
 
   // =========================================================================
@@ -895,13 +848,14 @@ export class ArpgGame {
     const map = buildCatacombMap(2026);
     await this.world.loadMap(map);
 
+    // Permanent Viking-Helmet + Armor + Dual-Axe Skeleton Warrior!
     this.heroActor = this.assets.spawnActor({
       model: 'Skeleton_Warrior',
       paletteId: 'skel_warrior',
       scale: 1.0,
       eyeGlowHex: 0xff6230,
-      rightWeapon: HERO_STARTER_WEAPON.rightAsset,
-      leftWeapon: HERO_STARTER_WEAPON.leftAsset,
+      rightWeapon: HERO_DUAL_AXE_LOADOUT.rightAsset,
+      leftWeapon: HERO_DUAL_AXE_LOADOUT.leftAsset,
       castShadow: true,
       uniqueMaterial: true,
     });
@@ -917,20 +871,18 @@ export class ArpgGame {
     this.heroHp = this.heroMaxHp;
     this.heroLevel = 1;
     this.heroXp = 0;
-    this.nextLevelXp = 65;
+    this.nextLevelXp = 70;
     this.heroGold = 0;
-    this.heroWeapon = { ...HERO_STARTER_WEAPON };
     this.defeatedParties.clear();
     this.fogGrid.fill(0);
 
-    this.whirlwindUnlocked = false;
     this.essenceSockets = [];
     this.familyKills = { melee: 0, ranged: 0, magic: 0 };
     this.pendingModalChoices = [];
 
     this.potionCd = 0;
     this.rollCd = 0;
-    this.swing.active = false;
+    this.destructChop.active = false;
     this.rollState.active = false;
     this.isChannelingWhirlwind = false;
     this.rmbDown = false;
@@ -939,7 +891,6 @@ export class ArpgGame {
     this.whirlwindTickCount = 0;
     this.clickTarget = null;
     this.hurtGrace = 0;
-    this.essencePickupDelay = 0;
     this.elapsed = 0;
 
     // Spawn all 5 Handcrafted Human Adventurer Parties
@@ -999,10 +950,10 @@ export class ArpgGame {
 
     this.updateFogOfWar(map);
     this.drawMinimap(map);
-    this.updateWeaponPlaque();
     this.renderEssenceRack();
+    this.updateStagePlaque();
     this.refreshTierBadge();
-    this.showBanner('잊혀진 지하묘역', '정찰대를 처치해 Lv.2 휠윈드를 각성하라');
+    this.showBanner('잊혀진 지하묘역', '좌클릭 이동 · 우클릭 휠윈드로 모험가를 처치하고 진화하라');
     this.mode = 'play';
   }
 
@@ -1023,29 +974,28 @@ export class ArpgGame {
       (hp.mesh.material as THREE.Material).dispose();
     }
     this.heroProjectiles = [];
-    for (const l of this.loots) {
-      l.beam.dispose();
-      if (l.weaponMesh) this.scene.remove(l.weaponMesh);
-    }
-    this.loots = [];
     for (const es of this.essences) {
       es.beam.dispose();
       this.scene.remove(es.crystalMesh);
       (es.crystalMesh.material as THREE.Material).dispose();
     }
     this.essences = [];
-    this.nearbyLoot = null;
-    this.lootPillEl.hidden = true;
     this.targetPlateEl.hidden = true;
     this.vfx.clearBladeTrail();
     this.floatingText.reset();
   }
 
   // =========================================================================
-  // Single-Skill Whirlwind Stats, Essence Synergy & Mutation Visual Calculator
+  // Progressive Whirlwind Stats, DNA Essence Synergies & Visual Mutation Calculator
   // =========================================================================
   private getEssenceRank(id: EssenceId): number {
     return this.essenceSockets.find((s) => s.id === id)?.rank ?? 0;
+  }
+
+  private getEvolutionPower(): number {
+    let total = 0;
+    for (const s of this.essenceSockets) total += s.rank;
+    return total;
   }
 
   private hasDuo(duoId: string): boolean {
@@ -1060,7 +1010,12 @@ export class ArpgGame {
     );
   }
 
+  private getBaseDamage(): number {
+    return HERO_DUAL_AXE_LOADOUT.baseDamage * (1 + (this.heroLevel - 1) * 0.1);
+  }
+
   private getWhirlwindStats(): WhirlwindComputedStats {
+    const evolutionPower = this.getEvolutionPower();
     const rCrush = this.getEssenceRank('crush_shockwave');
     const rIron = this.getEssenceRank('iron_bulwark');
     const rBlood = this.getEssenceRank('blood_funnel');
@@ -1077,36 +1032,29 @@ export class ArpgGame {
     const activeDuos = this.getActiveDuos();
     const duoIds = new Set(activeDuos.map((d) => d.id));
 
-    let radiusMult = 1.0 + [0, 0.28, 0.52, 0.78][rColossal];
-    if (this.heroWeapon.baseId === 'w_frost_greatsword') radiusMult += 0.12;
-    if (this.heroWeapon.baseId === 'w_cinder_halberd') radiusMult += 0.2;
-
+    // Compact base radius at Stage 0 -> expands gradually with Colossal Tempest & Evolution!
+    const radiusMult = 1.0 + [0, 0.22, 0.44, 0.7][rColossal];
     const spinRateMult = 1.0 + [0, 0.28, 0.5, 0.75][rGale];
-    const moveSpeedMult = 0.94 * (1.0 + [0, 0.25, 0.42, 0.6][rWind]);
+    const moveSpeedMult = 0.92 * (1.0 + [0, 0.25, 0.42, 0.6][rWind]);
 
     let dmgMult = 1.0 + [0, 0.22, 0.4, 0.62][rCrush] + [0, 0.14, 0.26, 0.38][rShatter];
     if (rVoid >= 3) dmgMult += 0.18;
     if (duoIds.has('duo_iron_shatter')) dmgMult += 0.2;
-    if (this.heroWeapon.baseId === 'w_cinder_halberd') dmgMult += 0.25;
 
-    const tickInterval = Math.max(0.075, 0.145 / spinRateMult);
-    let critBonus = [0, 0.06, 0.12, 0.18][rGale];
-    if (this.heroWeapon.baseId === 'w_knight_steel') critBonus += 0.08;
+    const tickInterval = Math.max(0.072, 0.14 / spinRateMult);
+    const critBonus = [0, 0.06, 0.12, 0.18][rGale];
     const critDmgMult = duoIds.has('duo_crimson_hurricane') ? 2.05 : 1.75;
 
     const damageReduction = [0, 0.2, 0.32, 0.44][rIron];
-    let shieldPierce = rShatter > 0 ? 1.0 : 0;
-    if (this.heroWeapon.baseId === 'w_iron_cleaver') shieldPierce = Math.max(shieldPierce, 0.5);
-
+    const shieldPierce = rShatter > 0 ? 1.0 : 0;
     const executeThreshold = [0, 0.15, 0.2, 0.25][rShatter];
     const projDodge = [0, 0.2, 0.32, 0.45][rWind];
     const leechPerHit = [0, 2.0, 3.5, 5.0][rBlood] * (duoIds.has('duo_crimson_hurricane') ? 1.4 : 1.0);
     const thornsDmg = [0, 18, 30, 45][rIron] * (duoIds.has('duo_iron_shatter') ? 2.0 : 1.0);
 
-    const baseRange = Math.max(2.65, this.heroWeapon.range + 0.55);
-
     return {
-      radius: baseRange * radiusMult,
+      evolutionPower,
+      radius: HERO_DUAL_AXE_LOADOUT.baseRange * radiusMult,
       radiusMult,
       spinRateMult,
       moveSpeedMult,
@@ -1122,6 +1070,7 @@ export class ArpgGame {
       thornsDmg,
       activeDuos,
       visuals: {
+        evolutionPower,
         radiusMult,
         spinRateMult,
         lightning: rThunder > 0,
@@ -1131,95 +1080,31 @@ export class ArpgGame {
         boneDaggers: rBlade > 0,
         ironBulwark: rIron > 0,
         bloodLeech: rBlood > 0,
-        baseWeaponHex: this.weaponElementColor(),
+        windstrider: rWind > 0,
+        shatterSteel: rShatter > 0,
+        baseWeaponHex: 0xdbe2ec,
       },
     };
   }
 
-  private getEffectiveDamage(): number {
-    const levelMult = 1 + (this.heroLevel - 1) * 0.08;
-    return this.heroWeapon.damage * levelMult;
-  }
-
-  private getEffectiveRange(): number {
-    return this.heroWeapon.range;
+  private getTrailColor(stats: WhirlwindComputedStats): number {
+    const v = stats.visuals;
+    if (v.flameTrail) return 0xff6e30;
+    if (v.lightning) return 0x6ceeff;
+    if (v.frost) return 0x7ad8ff;
+    if (v.gravity) return 0xb478ff;
+    if (v.bloodLeech) return 0xe03244;
+    if (v.windstrider) return 0x72ebb0;
+    return 0xdce4ee; // Stage 0: Crisp cold steel dual-axe trail!
   }
 
   // =========================================================================
-  // Level 2 Signature Skill Awakening & 3-Card DNA Essence Imprint Modals
+  // 3-Card DNA Essence Imprint Modal & Progressive Stage Plaque
   // =========================================================================
-  private openAwakeningModal(): void {
-    this.mode = 'modal';
-    this.lmbDown = false;
-    this.rmbDown = false;
-    this.qKeyDown = false;
-    this.swing.active = false;
-    this.clickTarget = null;
-
-    this.modalEl.hidden = false;
-    this.modalEl.innerHTML = `
-      <div class="modal-card">
-        <div class="modal-kicker">LEVEL 2 · SIGNATURE SKILL AWAKENING</div>
-        <h2>주력기 각성</h2>
-        <p>맨몸 해골의 굴레를 벗어던지고 단 하나의 주력기를 선택하세요.<br/>선택한 주력기는 처치한 모험가의 DNA 정수로 끝없이 진화합니다.</p>
-        <div class="draft-grid four-col">
-          <button type="button" class="draft-card" id="arpg-awake-ww" style="--card-col:#f09434">
-            <img src="/assets/arpg/ui/icon-q.png" alt="뼈 휠윈드" />
-            <span class="draft-tag">선택 가능 · 우클릭 / Q</span>
-            <strong>뼈 휠윈드</strong>
-            <span class="draft-desc">거대한 3D 회오리 폭풍을 일으켜 사방의 모험가를 갈아버리고, 근접·원거리·마법 정수로 진화합니다.</span>
-            <span class="draft-synergy">단축키 [1] 각성</span>
-          </button>
-
-          <button type="button" class="draft-card" disabled style="--card-col:#998877">
-            <img src="/assets/arpg/ui/icon-e.png" alt="뼈 돌격" />
-            <span class="draft-tag">추후 업데이트</span>
-            <strong>뼈 돌격</strong>
-            <span class="draft-desc">전방을 꿰뚫는 직선 돌격과 지진 충격파로 진화하는 돌격형 주력기.</span>
-          </button>
-
-          <button type="button" class="draft-card" disabled style="--card-col:#998877">
-            <img src="/assets/arpg/ui/icon-r.png" alt="불사의 광폭" />
-            <span class="draft-tag">추후 업데이트</span>
-            <strong>불사의 광폭</strong>
-            <span class="draft-desc">처치와 피격으로 거대화·번개 폭주하는 버서커 주력기.</span>
-          </button>
-
-          <button type="button" class="draft-card" disabled style="--card-col:#998877">
-            <img src="/assets/arpg/ui/icon-w.png" alt="해골 강타" />
-            <span class="draft-tag">추후 업데이트</span>
-            <strong>해골 강타</strong>
-            <span class="draft-desc">단일 강타를 지면 균열과 압쇄로 진화시키는 파워배쉬 주력기.</span>
-          </button>
-        </div>
-      </div>
-    `;
-
-    const unlockWw = () => {
-      this.whirlwindUnlocked = true;
-      this.essencePickupDelay = 0.85;
-      this.pendingModalChoices = [];
-      this.modalEl.hidden = true;
-      this.mode = 'play';
-      this.wwSlotBtn.classList.remove('locked');
-      this.wwLockTagEl.hidden = true;
-      this.refreshTierBadge();
-      this.audio.playColossusActivate();
-      this.vfx.emitNova(this.heroX, this.heroZ, 3.8, 0xf2b850, 0xfff5d6);
-      this.addCameraPunch(0, 0, 0.52);
-      this.showBanner('주력기 각성 · 뼈 휠윈드!', '우클릭(RMB) 또는 Q를 길게 유지 · 정수를 모아 진화하라');
-      this.spawnLabel('뼈 휠윈드 각성!!', this.heroX, 2.7, this.heroZ, '#f7d983', 1.32);
-    };
-
-    this.pendingModalChoices = [unlockWw];
-    this.modalEl.querySelector('#arpg-awake-ww')!.addEventListener('click', unlockWw);
-  }
-
   private openEssenceDraftModal(family: DnaFamily): void {
     const familyEssences = Object.values(ESSENCE_POOL).filter((e) => e.family === family);
     const socketsFull = this.essenceSockets.length >= 6;
 
-    // Candidate selection: if all 6 sockets are full, prioritize upgrading already-socketed essences
     let candidates = familyEssences.filter((e) => {
       const rank = this.getEssenceRank(e.id);
       if (rank >= e.maxRank) return false;
@@ -1233,14 +1118,12 @@ export class ArpgGame {
       });
     }
     if (candidates.length === 0) {
-      // Every socket is maxed at Rank 3 -> bonus heal & gold!
       this.heroGold += 50;
       this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 45);
       this.spawnLabel('정수 포화! +50G · +45 HP', this.heroX, 2.35, this.heroZ, '#f2c744', 1.15);
       return;
     }
 
-    // Shuffle and pick up to 3 distinct cards
     const shuffled = [...candidates].sort(() => Math.random() - 0.5).slice(0, 3);
     const meta = DNA_FAMILY_META[family];
 
@@ -1248,7 +1131,7 @@ export class ArpgGame {
     this.lmbDown = false;
     this.rmbDown = false;
     this.qKeyDown = false;
-    this.swing.active = false;
+    this.destructChop.active = false;
     this.clickTarget = null;
 
     const cardsHtml = shuffled
@@ -1278,8 +1161,8 @@ export class ArpgGame {
     this.modalEl.innerHTML = `
       <div class="modal-card">
         <div class="modal-kicker" style="color:${meta.colorHex}">${meta.label} 흡수</div>
-        <h2>휠윈드 DNA 정수 각인</h2>
-        <p>모험가에게서 추출한 정수를 휠윈드에 각인해 외형과 성능을 진화시키세요.</p>
+        <h2>휠윈드 DNA 진화 각인</h2>
+        <p>정수를 각인할수록 쌍도끼 휠윈드에 새로운 시각 효과와 전투 특성이 추가됩니다.</p>
         <div class="draft-grid">${cardsHtml}</div>
       </div>
     `;
@@ -1295,7 +1178,9 @@ export class ArpgGame {
 
   private applyEssenceChoice(id: EssenceId): void {
     const def = ESSENCE_POOL[id];
+    const prevStage = getWhirlwindStage(this.getEvolutionPower()).stage;
     const prevDuos = new Set(this.getActiveDuos().map((d) => d.id));
+
     const existing = this.essenceSockets.find((s) => s.id === id);
     if (existing) {
       existing.rank = Math.min(def.maxRank, existing.rank + 1);
@@ -1308,17 +1193,23 @@ export class ArpgGame {
     this.mode = 'play';
 
     this.renderEssenceRack();
-    this.audio.playLootDrop('rare');
-    const accentNum = parseInt(def.accentHex.replace('#', ''), 16);
-    this.vfx.emitNova(this.heroX, this.heroZ, 3.0, accentNum, 0xffffff);
-    this.spawnLabel(`정수 각인: ${def.name}!`, this.heroX, 2.55, this.heroZ, def.accentHex, 1.24);
+    this.updateStagePlaque();
+    this.refreshTierBadge();
 
-    // Check if a Cross-DNA Duo Resonance just awakened!
+    this.audio.playEssenceChime(true);
+    const accentNum = parseInt(def.accentHex.replace('#', ''), 16);
+    this.vfx.emitNova(this.heroX, this.heroZ, 2.8, accentNum, 0xffffff);
+    this.spawnLabel(`진화 각인: ${def.name}!`, this.heroX, 2.55, this.heroZ, def.accentHex, 1.24);
+
+    const newStage = getWhirlwindStage(this.getEvolutionPower());
     const newDuos = this.getActiveDuos().filter((d) => !prevDuos.has(d.id));
     if (newDuos.length > 0) {
       const duo = newDuos[0];
       this.audio.playColossusActivate();
       this.showBanner(`DNA 공명 각성 · ${duo.name}!`, duo.desc);
+    } else if (newStage.stage > prevStage) {
+      this.audio.playColossusActivate();
+      this.showBanner(`휠윈드 ${newStage.stage}단계 진화 · ${newStage.name}`, newStage.subtitle);
     }
   }
 
@@ -1349,136 +1240,67 @@ export class ArpgGame {
       .join('');
   }
 
+  private updateStagePlaque(): void {
+    const stats = this.getWhirlwindStats();
+    const st = getWhirlwindStage(stats.evolutionPower);
+    const dmgVal = Math.round(this.getBaseDamage() * stats.dmgMult);
+    const rpmPct = Math.round(stats.spinRateMult * 100);
+
+    const activeListHtml =
+      this.essenceSockets.length === 0
+        ? `<div class="wt-passive-title">✦ 순수 쌍도끼 회전</div><div>아직 추가 이펙트 없음 · 모험가를 처치해 DNA 정수를 흡수하면 휠윈드가 단계별로 진화합니다.</div>`
+        : this.essenceSockets
+            .map((s) => {
+              const def = ESSENCE_POOL[s.id];
+              return `<div class="wt-passive-title" style="color:${def.accentHex}">✦ ${def.name} ${'★'.repeat(s.rank)}</div><div>${def.rankDesc[s.rank - 1]}</div>`;
+            })
+            .join('');
+
+    this.stagePlaqueEl.style.setProperty('--rar-col', st.accentHex);
+    this.stagePlaqueEl.innerHTML = `
+      <div class="weapon-icon-box"><img src="/assets/arpg/ui/icon-q.png" alt="${st.name}" /></div>
+      <div class="weapon-meta">
+        <span class="weapon-plaque-tag">휠윈드 ${st.stage}단계 진화</span>
+        <span class="weapon-plaque-name">${st.name}</span>
+        <span class="weapon-plaque-stat">반경 <b>${stats.radius.toFixed(1)}m</b> · 회전 <b>${rpmPct}%</b></span>
+      </div>
+      <div class="weapon-tooltip">
+        <div class="wt-head">
+          <img src="/assets/arpg/ui/icon-q.png" alt="${st.name}" />
+          <div>
+            <div class="weapon-plaque-tag">STAGE ${st.stage} · ${st.subtitle}</div>
+            <div class="weapon-plaque-name">${st.name}</div>
+            <div class="weapon-plaque-stat">위력 <b>${dmgVal}</b> · 반경 <b>${stats.radius.toFixed(1)}m</b> · 속도 <b>${rpmPct}%</b></div>
+          </div>
+        </div>
+        <div class="wt-body">${activeListHtml}</div>
+      </div>
+    `;
+  }
+
   private refreshTierBadge(): void {
-    const label = !this.whirlwindUnlocked
-      ? `Lv.${this.heroLevel} 맨몸 해골`
-      : this.essenceSockets.length >= 4
-        ? `Lv.${this.heroLevel} 폭풍의 군주`
-        : `Lv.${this.heroLevel} 휠윈드 각성`;
-    this.tierBadgeEl.textContent = label;
+    const st = getWhirlwindStage(this.getEvolutionPower());
+    this.tierBadgeEl.textContent = `Lv.${this.heroLevel} · ${st.stage}단계`;
   }
 
   // =========================================================================
-  // Frame-Synced 3-Hit Melee Combo, Potion (D) & 360° Combat Roll (F)
+  // Single 1-Hit Interactive Destructible Chop, Potion (D) & 360° Roll (F)
   // =========================================================================
-  private beginMeleeSwing(facing: number, targetEnemyId: number | null, targetDestructId: number | null): void {
-    if (!this.heroActor || this.swing.active || this.rollState.active) return;
-
-    const step = this.comboStep;
-    this.comboStep = (this.comboStep + 1) % 3;
-    this.comboResetTimer = 1.65;
-
-    // Verified high-velocity KayKit 1H sword combo + DEVASTATING 3rd-hit Jump-Slam Finisher!
-    const clip: AnimKey = step === 0 ? 'slash_horiz' : step === 1 ? 'chop_1h' : 'chop_jump';
-    const startTime = step === 0 ? 0.08 : step === 1 ? 0.22 : 0.14;
-    const animSpeed = step === 0 ? 1.52 : step === 1 ? 1.48 : 1.32;
-    const impactTime = step === 0 ? 0.16 : step === 1 ? 0.28 : 0.44;
-    const totalTime = step === 0 ? 0.56 : step === 1 ? 0.56 : 0.82;
-
+  private beginDestructibleChop(facing: number, destructId: number): void {
+    if (!this.heroActor || this.destructChop.active || this.rollState.active) return;
     this.heroFacing = facing;
-    this.heroActor.play(clip, { loop: false, fade: 0.06, speed: animSpeed, startTime, force: true });
-    this.audio.playSwordSwing(step, step === 2);
-
-    this.swing = {
+    this.heroActor.play('chop_1h', { loop: false, fade: 0.05, speed: 1.7, startTime: 0.18, force: true });
+    this.audio.playSwordSwing(1, false);
+    this.vfx.clearBladeTrail();
+    this.destructChop = {
       active: true,
-      step,
       elapsed: 0,
-      impactTime,
-      totalTime,
+      impactTime: 0.15,
+      totalTime: 0.38,
       impactFired: false,
       facing,
-      lungeSpeed: step === 2 ? 3.8 : 1.9,
-      targetEnemyId,
-      targetDestructId,
+      targetDestructId: destructId,
     };
-    this.attackCooldown = Math.max(totalTime, this.heroWeapon.attackInterval);
-    this.vfx.clearBladeTrail();
-  }
-
-  private resolveMeleeImpact(): void {
-    const isFinisher = this.swing.step === 2;
-    const range = this.getEffectiveRange() + (isFinisher ? 0.85 : 0);
-    const arcHalf = isFinisher ? 1.65 : 1.2;
-    const fx = Math.sin(this.swing.facing);
-    const fz = Math.cos(this.swing.facing);
-    const elemColor = this.weaponElementColor();
-
-    this.vfx.emitSlashBurst(this.heroX, this.heroZ, this.swing.facing, elemColor, isFinisher ? 4.4 : 3.1);
-    if (isFinisher) {
-      const slamX = this.heroX + fx * 1.55;
-      const slamZ = this.heroZ + fz * 1.55;
-      this.vfx.emitChargeSlam(slamX, slamZ, 2.55);
-      this.audio.playChargeSlam();
-    }
-
-    let hitAny = false;
-    let hadCrit = false;
-
-    for (const e of this.enemies) {
-      if (e.dead) continue;
-      const dx = e.x - this.heroX;
-      const dz = e.z - this.heroZ;
-      const dist = Math.hypot(dx, dz);
-      if (dist > range + e.archetype.radius) continue;
-
-      const isExplicit = e.id === this.swing.targetEnemyId;
-      const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
-      if (!isExplicit && dot < Math.cos(arcHalf) && dist > 1.2) continue;
-
-      const critChance = this.heroWeapon.critChance + (isFinisher ? 0.16 : 0);
-      const isCrit = Math.random() < critChance;
-      const dmg = Math.round(this.getEffectiveDamage() * (isFinisher ? 2.05 : 1.0) * (isCrit ? 1.75 : 1.0));
-      this.damageEnemy(e, dmg, {
-        crit: isCrit || isFinisher,
-        finisher: isFinisher,
-        knockback: isFinisher ? 12.5 : 5.2,
-        stagger: isFinisher ? 0.54 : 0.25,
-        color: isFinisher ? 0xffb84d : elemColor,
-        shieldPierce: this.heroWeapon.baseId === 'w_iron_cleaver' ? 0.5 : 0,
-      });
-      if (isCrit) this.triggerWeaponCritPassive(e);
-      hitAny = true;
-      if (isCrit) hadCrit = true;
-    }
-
-    for (const d of this.world.destructibles) {
-      if (!d.alive) continue;
-      const dx = d.x - this.heroX;
-      const dz = d.z - this.heroZ;
-      const dist = Math.hypot(dx, dz);
-      if (dist > range + d.radius + 0.35) continue;
-      const isExplicit = d.id === this.swing.targetDestructId;
-      const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
-      if (!isExplicit && dot < Math.cos(arcHalf) && dist > 1.1) continue;
-
-      this.hitDestructible(d, Math.round(this.getEffectiveDamage() * (isFinisher ? 2.0 : 1.0)));
-      hitAny = true;
-    }
-
-    if (hitAny || isFinisher) {
-      if (hitAny) {
-        this.heroHitstopTimer = isFinisher ? 0.085 : hadCrit ? 0.06 : 0.038;
-      }
-      this.addCameraPunch(
-        fx * (isFinisher ? 0.68 : 0.28),
-        fz * (isFinisher ? 0.68 : 0.28),
-        isFinisher ? 0.62 : hadCrit ? 0.42 : 0.24,
-      );
-    }
-  }
-
-  private triggerWeaponCritPassive(primaryTarget: ActiveEnemy): void {
-    if (this.heroWeapon.baseId === 'w_storm_hammer') {
-      this.fireChainLightning(primaryTarget.x, primaryTarget.z, 2, 5.5, Math.round(this.getEffectiveDamage() * 0.55), false, primaryTarget.id);
-    } else if (this.heroWeapon.baseId === 'w_cinder_halberd') {
-      this.vfx.emitNova(primaryTarget.x, primaryTarget.z, 3.0, 0xff5a18, 0xffe49c);
-      const novaDmg = Math.round(this.getEffectiveDamage() * 0.65);
-      for (const o of this.enemies) {
-        if (!o.dead && o.id !== primaryTarget.id && Math.hypot(o.x - primaryTarget.x, o.z - primaryTarget.z) <= 3.0 + o.archetype.radius) {
-          this.damageEnemy(o, novaDmg, { crit: false, knockback: 3.0, stagger: 0.15, color: 0xff6e2e });
-        }
-      }
-    }
   }
 
   private getAimAngle(): number {
@@ -1503,7 +1325,7 @@ export class ArpgGame {
   private castRoll(): void {
     if (this.mode !== 'play' || !this.heroActor || this.rollCd > 0 || this.rollState.active) return;
     this.rollCd = HERO_BASE_STATS.rollCooldown;
-    this.swing.active = false;
+    this.destructChop.active = false;
     this.clickTarget = null;
     this.vfx.clearBladeTrail();
 
@@ -1536,12 +1358,10 @@ export class ArpgGame {
     range: number,
     damage: number,
     guaranteedCrit: boolean,
-    skipEnemyId = -1,
   ): void {
     let curX = originX;
     let curZ = originZ;
     const visited = new Set<number>();
-    if (skipEnemyId >= 0) visited.add(skipEnemyId);
 
     for (let b = 0; b < bounces; b++) {
       let best: ActiveEnemy | null = null;
@@ -1558,7 +1378,7 @@ export class ArpgGame {
       visited.add(best.id);
       this.vfx.emitLightningRibbon(curX, 1.35, curZ, best.x, 1.15, best.z, 0x6ceeff, 0.22);
       if (b === 0) this.audio.playLightningCrack();
-      const isCrit = guaranteedCrit || Math.random() < this.heroWeapon.critChance;
+      const isCrit = guaranteedCrit || Math.random() < HERO_DUAL_AXE_LOADOUT.baseCrit;
       const finalDmg = Math.round(damage * (isCrit ? 1.65 : 1.0));
       this.damageEnemy(best, finalDmg, { crit: isCrit, knockback: 1.5, stagger: 0.12, color: 0x6ceeff });
       curX = best.x;
@@ -1627,7 +1447,7 @@ export class ArpgGame {
   }
 
   // =========================================================================
-  // Damage, Party Alerting, Destructibles, DNA Essence Crystals & Diablo Loot
+  // Damage, Party Alerting, Destructibles & DNA Essence Drops (NO ITEMS!)
   // =========================================================================
   private alertParty(partyId: string): void {
     let newlyAlerted = false;
@@ -1675,7 +1495,7 @@ export class ArpgGame {
     const nz = dz / len;
 
     e.actor.triggerHitFlash(0.095, opts.finisher || opts.crit ? 0.24 : 0.14);
-    e.hitstopTimer = opts.finisher || opts.crit ? 0.065 : 0.032;
+    e.hitstopTimer = opts.finisher || opts.crit ? 0.06 : 0.028;
 
     const armored = e.archetype.model === 'Knight' || Boolean(e.archetype.isBoss);
     this.audio.playMeleeHit({ crit: opts.crit, armored, finisher: opts.finisher, blocked });
@@ -1708,10 +1528,6 @@ export class ArpgGame {
       e.actor.play(opts.finisher ? 'hit_b' : 'hit_a', { loop: false, fade: 0.04, speed: 1.35, force: true });
     }
 
-    if (this.heroWeapon.element === 'frost') {
-      e.slowTimer = Math.max(e.slowTimer, 2.0);
-    }
-
     if (e.hp <= 0) {
       this.killEnemy(e);
     }
@@ -1723,17 +1539,11 @@ export class ArpgGame {
     e.pendingCast = null;
     e.actor.play('death', { loop: false, fade: 0.05, speed: 1.2, force: true });
 
-    if (this.clickTarget?.kind === 'enemy' && this.clickTarget.id === e.id) {
-      this.clickTarget = null;
-    }
-
     this.heroGold += e.archetype.goldValue;
     this.heroXp += e.archetype.xpValue;
     this.vfx.emitDebrisBurst(e.x, e.z, e.archetype.isBoss ? 18 : 7, 0xffd84a, 'gold');
 
-    // DNA Essence Crystal Drop Logic:
-    //  - 1st kill of EACH DNA family (melee / ranged / magic) is 100% guaranteed to drop!
-    //  - Every 2nd kill of that family + any Elite/Boss guarantees another Crystal!
+    // DNA Essence Crystal Drop (100% pure Whirlwind evolution — ZERO item drops!)
     const fam = e.archetype.dnaFamily;
     this.familyKills[fam]++;
     const isPriorityElite =
@@ -1745,49 +1555,33 @@ export class ArpgGame {
     if (this.familyKills[fam] === 1 || this.familyKills[fam] % 2 === 0 || isPriorityElite) {
       this.spawnEssenceCrystal(e.x, e.z, fam);
     }
-
-    // Illustrated Weapon Loot Drop check
     if (e.archetype.isBoss) {
-      this.heroHitstopTimer = 0.1;
       this.addCameraPunch(0, 0, 0.78);
-      this.spawnLootDrop(e.x, e.z, 'unique');
-    } else if (e.archetype.role === 'tank' || e.archetype.role === 'healer' || Math.random() < 0.32) {
-      this.spawnLootDrop(e.x, e.z, e.archetype.role === 'tank' ? 'rare' : 'magic');
     }
 
-    // Level-Up check (Lv 1 -> Lv 2 opens Signature Skill Awakening Modal!)
-    let triggerAwakening = false;
+    // Level-Up check (raises HP + base Whirlwind power cleanly!)
     while (this.heroXp >= this.nextLevelXp) {
       this.heroXp -= this.nextLevelXp;
       this.heroLevel++;
       this.nextLevelXp = Math.round(this.nextLevelXp * 1.42 + 45);
-      this.heroMaxHp += 22;
-      this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 40);
+      this.heroMaxHp += 24;
+      this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 45);
       this.refreshTierBadge();
-      this.vfx.emitNova(this.heroX, this.heroZ, 3.0, 0xf2c744, 0xffffff);
-      this.spawnLabel(`LEVEL ${this.heroLevel}!`, this.heroX, 2.75, this.heroZ, '#f7d983', 1.32);
-
-      if (this.heroLevel >= 2 && !this.whirlwindUnlocked) {
-        triggerAwakening = true;
-      }
+      this.updateStagePlaque();
+      this.vfx.emitNova(this.heroX, this.heroZ, 2.8, 0xf2c744, 0xffffff);
+      this.spawnLabel(`LEVEL ${this.heroLevel}!`, this.heroX, 2.7, this.heroZ, '#f7d983', 1.3);
     }
 
     // Party wipeout check
     const remainingInParty = this.enemies.some((o) => !o.dead && o.partyId === e.partyId);
     if (!remainingInParty && !this.defeatedParties.has(e.partyId)) {
       this.defeatedParties.add(e.partyId);
-      if (!triggerAwakening) {
-        this.showBanner(`${e.partyName} 전멸!`, `지하묘역 수호 (${this.defeatedParties.size}/${this.world.map.parties.length})`);
-      }
+      this.showBanner(`${e.partyName} 전멸!`, `지하묘역 수호 (${this.defeatedParties.size}/${this.world.map.parties.length})`);
       if (this.defeatedParties.size >= this.world.map.parties.length) {
         setTimeout(() => {
           if (this.mode === 'play') this.triggerEndModal(true);
         }, 1200);
       }
-    }
-
-    if (triggerAwakening) {
-      this.openAwakeningModal();
     }
   }
 
@@ -1802,7 +1596,7 @@ export class ArpgGame {
     this.scene.add(crystalMesh);
 
     this.essences.push({ id: this.nextEntityId++, family, x: ex, z: ez, beam, crystalMesh });
-    this.audio.playLootDrop('magic');
+    this.audio.playEssenceChime(false);
     this.spawnLabel(meta.label, ex, 2.05, ez, meta.colorHex, 1.06);
   }
 
@@ -1839,97 +1633,15 @@ export class ArpgGame {
       this.heroGold += gold;
       this.spawnLabel(`+${gold}G`, d.x, 1.2, d.z, '#f2c744', 0.95);
 
-      if (d.guaranteedLoot) {
-        this.spawnLootDrop(d.x, d.z, d.guaranteedLoot);
-      } else if (d.kind === 'chest') {
-        this.spawnLootDrop(d.x, d.z, 'rare');
-      } else if (Math.random() < 0.25) {
-        this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 18);
-        this.spawnLabel('+18 HP', d.x, 1.5, d.z, '#6dff9e', 0.92);
+      // Gold chests reward a DNA Essence Crystal (NO weapon items!)
+      if (d.kind === 'chest' || d.guaranteedLoot) {
+        const fams: DnaFamily[] = ['melee', 'ranged', 'magic'];
+        const pick = fams[Math.floor(Math.random() * fams.length)];
+        this.spawnEssenceCrystal(d.x, d.z, pick);
+      } else if (Math.random() < 0.3) {
+        this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 20);
+        this.spawnLabel('+20 HP', d.x, 1.5, d.z, '#6dff9e', 0.92);
       }
-    }
-  }
-
-  private spawnLootDrop(x: number, z: number, minRarity: ItemRarity): void {
-    const order: ItemRarity[] = ['common', 'magic', 'rare', 'unique'];
-    const minIdx = order.indexOf(minRarity);
-    const eligible = WEAPON_LOOT_POOL.filter((w) => order.indexOf(w.rarity) >= minIdx);
-    const base = (eligible.length ? eligible : WEAPON_LOOT_POOL)[Math.floor(Math.random() * (eligible.length || WEAPON_LOOT_POOL.length))];
-    if (!base) return;
-
-    const item: WeaponItem = {
-      ...base,
-      id: `${base.id}_${this.nextEntityId++}`,
-      damage: Math.round(base.damage * (0.95 + Math.random() * 0.12)),
-    };
-    const col = RARITY_COLORS[item.rarity];
-    const lx = x + (Math.random() - 0.5) * 1.1;
-    const lz = z + (Math.random() - 0.5) * 1.1;
-    const beam = this.vfx.createLootBeam(lx, lz, col.num, item.rarity === 'unique' || item.rarity === 'rare');
-    const weaponMesh = this.assets.cloneWeaponMesh(item.rightAsset);
-    if (weaponMesh) {
-      weaponMesh.position.set(lx, 0.72, lz);
-      this.scene.add(weaponMesh);
-    }
-
-    this.loots.push({ id: this.nextEntityId++, item, x: lx, z: lz, beam, weaponMesh });
-    this.audio.playLootDrop(item.rarity);
-    this.spawnLabel(item.name, lx, 1.85, lz, col.hex, 1.05);
-  }
-
-  private equipLoot(loot: DroppedLoot): void {
-    this.heroWeapon = loot.item;
-    this.heroActor?.setWeapons(loot.item.rightAsset, loot.item.leftAsset);
-    this.audio.playLootDrop(loot.item.rarity);
-    this.vfx.emitNova(this.heroX, this.heroZ, 2.2, RARITY_COLORS[loot.item.rarity].num, 0xffffff);
-    this.spawnLabel(`장착: ${loot.item.name}`, this.heroX, 2.4, this.heroZ, RARITY_COLORS[loot.item.rarity].hex, 1.15);
-
-    loot.beam.dispose();
-    if (loot.weaponMesh) this.scene.remove(loot.weaponMesh);
-    this.loots = this.loots.filter((l) => l.id !== loot.id);
-    this.nearbyLoot = null;
-    this.lootPillEl.hidden = true;
-    this.updateWeaponPlaque();
-  }
-
-  private updateWeaponPlaque(): void {
-    const w = this.heroWeapon;
-    const col = RARITY_COLORS[w.rarity];
-    this.weaponPlaqueEl.style.setProperty('--rar-col', col.hex);
-    this.weaponPlaqueEl.innerHTML = `
-      <div class="weapon-icon-box"><img src="${w.iconUrl}" alt="${w.name}" /></div>
-      <div class="weapon-meta">
-        <span class="weapon-plaque-tag">${col.label} 무장</span>
-        <span class="weapon-plaque-name">${w.name}</span>
-        <span class="weapon-plaque-stat">공격 <b>${w.damage}</b> · 치명 <b>${Math.round(w.critChance * 100)}%</b></span>
-      </div>
-      <div class="weapon-tooltip">
-        <div class="wt-head">
-          <img src="${w.iconUrl}" alt="${w.name}" />
-          <div>
-            <div class="weapon-plaque-tag">${col.label} 등급 무기</div>
-            <div class="weapon-plaque-name">${w.name}</div>
-            <div class="weapon-plaque-stat">공격 <b>${w.damage}</b> · 치명 <b>${Math.round(w.critChance * 100)}%</b> · 사거리 <b>${w.range.toFixed(1)}m</b></div>
-          </div>
-        </div>
-        <div class="wt-body">
-          <div class="wt-passive-title">✦ ${w.passiveName}</div>
-          <div>${w.passiveDesc}</div>
-        </div>
-      </div>
-    `;
-  }
-
-  private weaponElementColor(): number {
-    switch (this.heroWeapon.element) {
-      case 'fire':
-        return 0xff6b2e;
-      case 'frost':
-        return 0x66dcff;
-      case 'lightning':
-        return 0x70eeff;
-      default:
-        return 0xe6d6b5;
     }
   }
 
@@ -1968,29 +1680,18 @@ export class ArpgGame {
     this.potionCd = Math.max(0, this.potionCd - dt);
     this.rollCd = Math.max(0, this.rollCd - dt);
     this.hurtGrace = Math.max(0, this.hurtGrace - dt);
-    this.essencePickupDelay = Math.max(0, this.essencePickupDelay - dt);
-    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
-    if (this.comboResetTimer > 0) {
-      this.comboResetTimer -= dt;
-      if (this.comboResetTimer <= 0) this.comboStep = 0;
-    }
 
     this.camShake = Math.max(0, this.camShake - dt * 2.8);
     this.camPunchX *= Math.exp(-dt * 11);
     this.camPunchZ *= Math.exp(-dt * 11);
 
-    const heroFrozen = this.heroHitstopTimer > 0;
-    if (heroFrozen) {
-      this.heroHitstopTimer = Math.max(0, this.heroHitstopTimer - dt);
-    } else {
-      this.updateHeroLogic(dt);
-    }
+    this.updateHeroLogic(dt);
 
-    // Always update the 5-Layer 3D Volumetric Tornado Cyclone & persistent magma floor decals!
+    // Progressive 5-Stage 3D Volumetric Cyclone (Stage 0 = OFF except whisper floor dust -> Stage 4 = full storm!)
     const wwStats = this.getWhirlwindStats();
     this.cyclone.update(dt, this.isChannelingWhirlwind, this.heroX, this.heroZ, wwStats.visuals, this.vfx);
 
-    // Inferno Wake persistent magma ground damage (even after spinning away!)
+    // Inferno Wake persistent floor magma damage
     const rInferno = this.getEssenceRank('inferno_wake');
     if (rInferno > 0) {
       this.flamePatchTickTimer -= dt;
@@ -1998,7 +1699,7 @@ export class ArpgGame {
         this.flamePatchTickTimer = 0.4;
         const patches = this.cyclone.getActiveFlamePatches();
         if (patches.length > 0) {
-          const burnDmg = Math.max(4, Math.round(this.getEffectiveDamage() * [0, 0.42, 0.6, 0.82][rInferno]));
+          const burnDmg = Math.max(4, Math.round(this.getBaseDamage() * [0, 0.42, 0.6, 0.82][rInferno]));
           for (const e of this.enemies) {
             if (e.dead) continue;
             if (patches.some((p) => Math.hypot(e.x - p.x, e.z - p.z) <= p.radius + e.archetype.radius)) {
@@ -2012,13 +1713,12 @@ export class ArpgGame {
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateHeroProjectiles(dt);
-    this.updateLootsAndEssences(dt);
+    this.updateEssences(dt);
     this.world.update(dt, this.heroX, this.heroZ);
     this.vfx.update(dt, this.camera);
     this.syncBlobShadows();
     this.updateHoverRing();
 
-    // Update 2-Tier Line-of-Sight Fog of War & Room Title
     if ((this.frameCounter % 4) === 0 && this.world.map) {
       this.updateFogOfWar(this.world.map);
       const cell = worldToCell(this.heroX, this.heroZ);
@@ -2085,19 +1785,20 @@ export class ArpgGame {
       return;
     }
 
-    // 2. Active RMB / Q Signature Channeling: Diablo 2 Volumetric Tornado Whirlwind!
-    const wantWhirlwind = this.whirlwindUnlocked && (this.qKeyDown || this.rmbDown);
-    if (wantWhirlwind && this.swing.active) {
-      this.swing.active = false;
-      this.clickTarget = null;
+    // 2. Strict Top-Priority RMB / Q Channeling: Blazing-Fast Dual-Axe Whirlwind!
+    // Holding LMB and pressing RMB IMMEDIATELY enters Whirlwind on frame 0!
+    const wantWhirlwind = this.rmbDown || this.qKeyDown;
+    if (wantWhirlwind && this.destructChop.active) {
+      this.destructChop.active = false;
     }
     this.isChannelingWhirlwind = wantWhirlwind;
     if (wantWhirlwind) {
       const stats = this.getWhirlwindStats();
-      this.heroActor.play('spin', { loop: true, fade: 0.05, speed: 2.6 * stats.spinRateMult });
-      this.heroFacing += dt * 31.0 * stats.spinRateMult;
+      this.heroActor.play('spin', { loop: true, fade: 0.04, speed: 3.6 * stats.spinRateMult });
+      // Blazing-fast Skeleton Warrior body spin (~7.6 rev/s base -> 13+ rev/s with Gale Overdrive!)
+      this.heroFacing += dt * 48.0 * stats.spinRateMult;
 
-      // Glide toward cursor or arrow/touch stick while spinning
+      // Smooth gliding toward cursor or touch stick while spinning
       const move = this.getWorldMoveInput();
       let mx = 0;
       let mz = 0;
@@ -2108,7 +1809,7 @@ export class ArpgGame {
         const dx = this.cursorWorldX - this.heroX;
         const dz = this.cursorWorldZ - this.heroZ;
         const d = Math.hypot(dx, dz);
-        if (d > 0.55) {
+        if (d > 0.45) {
           mx = dx / d;
           mz = dz / d;
         }
@@ -2124,13 +1825,44 @@ export class ArpgGame {
         this.heroZ = next.z;
       }
 
-      // Live swept weapon ribbon complementing the 5-layer 3D tornado funnel
+      // Update actor world transform BEFORE sampling dual axe blade trails so trails stay 100% locked to spinning hands!
+      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+      this.heroActor.root.rotation.y = this.heroFacing;
+      this.heroActor.update(dt);
+
+      // Dual-Axe Swept Steel/Elemental Trails (BOTH Right & Left Axes!)
+      const trailCol = this.getTrailColor(stats);
+      const trailExtend = 1.04 + (stats.radiusMult - 1) * 0.85;
       if (this.heroActor.getWeaponWorldSegment(this.tmpVecA, this.tmpVecB)) {
-        this.tmpVecB.sub(this.tmpVecA).multiplyScalar(1.25 * stats.radiusMult).add(this.tmpVecA);
-        this.vfx.pushBladeTrail(this.tmpVecA, this.tmpVecB, stats.visuals.flameTrail ? 0xff6b2e : stats.visuals.lightning ? 0x6ceeff : this.weaponElementColor());
+        this.tmpVecB.sub(this.tmpVecA).multiplyScalar(trailExtend).add(this.tmpVecA);
+        this.vfx.pushBladeTrail(this.tmpVecA, this.tmpVecB, trailCol, 0);
+      }
+      if (this.heroActor.getLeftWeaponWorldSegment(this.tmpVecA, this.tmpVecB)) {
+        this.tmpVecB.sub(this.tmpVecA).multiplyScalar(trailExtend).add(this.tmpVecA);
+        this.vfx.pushBladeTrail(this.tmpVecA, this.tmpVecB, trailCol, 1);
       }
 
-      // Continuous Gravity Suction ('void_pull') pulls distant archers/healers straight into the funnel!
+      // Windstrider slipstream wisps when gliding at high speed!
+      if (stats.visuals.windstrider && (mx !== 0 || mz !== 0)) {
+        this.windSlipTimer -= dt;
+        if (this.windSlipTimer <= 0) {
+          this.windSlipTimer = 0.08;
+          this.vfx.spawnSprite({
+            tile: VFX_TILE.TWIRL_01,
+            x: this.heroX - mx * 0.4,
+            y: 0.25,
+            z: this.heroZ - mz * 0.4,
+            color: 0x72ebb0,
+            startScale: 0.75,
+            endScale: 1.55,
+            life: 0.24,
+            flat: true,
+            spin: 9,
+          });
+        }
+      }
+
+      // Gravity Suction ('void_pull')
       const rVoid = this.getEssenceRank('void_pull');
       if (rVoid > 0) {
         const pullRange = [0, 5.5, 6.8, 8.0][rVoid];
@@ -2149,13 +1881,13 @@ export class ArpgGame {
         }
       }
 
-      // Duo Resonance: Cryo Singularity ('void_pull' + 'rime_gale') periodic frost shatter blast!
+      // Duo: Cryo Singularity frost shatter blast
       if (this.hasDuo('duo_cryo_singularity')) {
         this.cryoBlastTimer -= dt;
         if (this.cryoBlastTimer <= 0) {
           this.cryoBlastTimer = 1.2;
           const blastR = stats.radius * 1.25;
-          const blastDmg = Math.round(this.getEffectiveDamage() * 0.95);
+          const blastDmg = Math.round(this.getBaseDamage() * 0.95);
           let shattered = false;
           for (const e of this.enemies) {
             if (!e.dead && e.slowTimer > 0 && Math.hypot(e.x - this.heroX, e.z - this.heroZ) <= blastR + e.archetype.radius) {
@@ -2170,19 +1902,19 @@ export class ArpgGame {
         }
       }
 
-      // Ranged Essence: Blade Hail ('blade_hail') — launches 360° piercing bone daggers!
+      // Blade Hail 360° piercing bone daggers
       const rBlade = this.getEssenceRank('blade_hail');
       if (rBlade > 0) {
         this.bladeHailTimer -= dt;
         if (this.bladeHailTimer <= 0) {
           this.bladeHailTimer = [0, 0.65, 0.5, 0.38][rBlade];
           const count = [0, 4, 6, 8][rBlade];
-          const daggerDmg = Math.max(6, Math.round(this.getEffectiveDamage() * 0.52));
+          const daggerDmg = Math.max(6, Math.round(this.getBaseDamage() * 0.52));
           this.fireBoneDaggerVolley(count, daggerDmg, this.hasDuo('duo_blazing_blades'));
         }
       }
 
-      // Magic Essence: Thunder Arc ('thunder_arc') — fires 3D chain lightning!
+      // Thunder Arc 3D chain lightning
       const rThunder = this.getEssenceRank('thunder_arc');
       if (rThunder > 0) {
         this.thunderArcTimer -= dt;
@@ -2192,7 +1924,7 @@ export class ArpgGame {
           const bloodstorm = this.hasDuo('duo_bloodstorm');
           const bounces = [0, 2, 3, 4][rThunder] + (bloodstorm ? 1 : 0);
           const range = 6.2 * (skybreaker ? 1.4 : 1.0);
-          const dmg = Math.round(this.getEffectiveDamage() * [0, 0.65, 0.9, 1.2][rThunder] * (skybreaker ? 1.35 : 1.0));
+          const dmg = Math.round(this.getBaseDamage() * [0, 0.65, 0.9, 1.2][rThunder] * (skybreaker ? 1.35 : 1.0));
           this.fireChainLightning(this.heroX, this.heroZ, bounces, range, dmg, bloodstorm);
         }
       }
@@ -2204,14 +1936,14 @@ export class ArpgGame {
         this.whirlwindTickCount++;
         const rRime = this.getEssenceRank('rime_gale');
         const rCrush = this.getEssenceRank('crush_shockwave');
-        const baseTickDmg = Math.max(4, Math.round(this.getEffectiveDamage() * 0.34 * stats.dmgMult));
+        const baseTickDmg = Math.max(5, Math.round(this.getBaseDamage() * 0.38 * stats.dmgMult));
         this.audio.playWhirlwindTick();
 
         const isShockwaveTick = rCrush > 0 && this.whirlwindTickCount % (7 - rCrush) === 0;
         if (isShockwaveTick) {
           this.vfx.emitNova(this.heroX, this.heroZ, stats.radius * 1.32, 0xe85848, 0xffd2a0);
           this.audio.playChargeSlam();
-          this.addCameraPunch(0, 0, 0.32);
+          this.addCameraPunch(0, 0, 0.3);
         }
 
         const hitRadius = isShockwaveTick ? stats.radius * 1.32 : stats.radius;
@@ -2220,46 +1952,30 @@ export class ArpgGame {
           const dist = Math.hypot(e.x - this.heroX, e.z - this.heroZ);
           if (dist > hitRadius + e.archetype.radius) continue;
 
-          if (rRime > 0) {
-            e.slowTimer = Math.max(e.slowTimer, 2.2);
-          }
+          if (rRime > 0) e.slowTimer = Math.max(e.slowTimer, 2.2);
 
-          const isCrit = Math.random() < this.heroWeapon.critChance + stats.critBonus;
+          const isCrit = Math.random() < HERO_DUAL_AXE_LOADOUT.baseCrit + stats.critBonus;
           let dmg = baseTickDmg * (isShockwaveTick ? 1.65 : 1.0);
           if (rRime > 0 && e.slowTimer > 0) {
             dmg *= 1 + [0, 0.2, 0.32, 0.45][rRime];
           }
           if (isCrit) dmg *= stats.critDmgMult;
-          dmg = Math.max(4, Math.round(dmg));
+          dmg = Math.max(5, Math.round(dmg));
 
-          // Blood Funnel Leech
           if (stats.leechPerHit > 0) {
             const heal = stats.leechPerHit * (isCrit ? 2.0 : 1.0);
             this.heroHp = Math.min(this.heroMaxHp, this.heroHp + heal);
           }
-
-          const hitColor = stats.visuals.flameTrail
-            ? 0xff6e30
-            : stats.visuals.frost
-              ? 0x7ad8ff
-              : stats.visuals.lightning
-                ? 0x6ceeff
-                : this.weaponElementColor();
 
           this.damageEnemy(e, dmg, {
             crit: isCrit,
             finisher: isShockwaveTick,
             knockback: isShockwaveTick ? 6.5 : 1.8,
             stagger: isShockwaveTick ? 0.32 : 0.08,
-            color: hitColor,
+            color: trailCol,
             shieldPierce: stats.shieldPierce,
           });
 
-          if (isCrit && !e.dead) {
-            this.triggerWeaponCritPassive(e);
-          }
-
-          // Shatter Vortex Execute on non-boss enemies below threshold!
           if (!e.dead && !e.archetype.isBoss && stats.executeThreshold > 0 && e.hp / e.maxHp <= stats.executeThreshold) {
             this.vfx.emitNova(e.x, e.z, 1.8, 0xf05832, 0xffd2a8);
             this.spawnLabel('처형!!', e.x, 2.1, e.z, '#ff6842', 1.25);
@@ -2274,65 +1990,37 @@ export class ArpgGame {
           }
         }
       }
-
-      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
-      this.heroActor.root.rotation.y = this.heroFacing;
-      this.heroActor.update(dt);
       return;
     }
 
-    // 3. Active Frame-Synced 3-Hit Melee Swing!
-    if (this.swing.active) {
-      this.swing.elapsed += dt;
-      if (this.swing.elapsed < this.swing.impactTime + 0.06) {
-        const next = resolveMapCollision(
-          this.heroX + Math.sin(this.swing.facing) * this.swing.lungeSpeed * dt,
-          this.heroZ + Math.cos(this.swing.facing) * this.swing.lungeSpeed * dt,
-          HERO_BASE_STATS.radius,
-          this.world.map,
-        );
-        this.heroX = next.x;
-        this.heroZ = next.z;
-      }
-      if (this.swing.step === 2) {
-        const p = Math.min(1, this.swing.elapsed / Math.max(0.05, this.swing.impactTime));
-        const hop = p < 1 ? Math.sin(p * Math.PI) * 0.42 : 0;
-        const slamSquash =
-          this.swing.elapsed >= this.swing.impactTime && this.swing.elapsed < this.swing.impactTime + 0.14
-            ? Math.sin(((this.swing.elapsed - this.swing.impactTime) / 0.14) * Math.PI) * 0.18
-            : 0;
-        this.heroActor.rollPivot.position.y = 0.72 + hop - slamSquash * 0.3;
-        this.heroActor.rollPivot.scale.set(1 + slamSquash * 0.65, 1 - slamSquash, 1 + slamSquash * 0.65);
-      }
-      if (this.swing.elapsed >= this.swing.totalTime) {
-        this.heroActor.setRollPose(null);
-      }
+    // 3. Single 1-Hit Interactive Destructible Chop (ONLY barrels/crates/pots/chests!)
+    if (this.destructChop.active) {
+      this.destructChop.elapsed += dt;
+      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+      this.heroActor.root.rotation.y = this.heroFacing;
+      this.heroActor.update(dt);
 
-      if (
-        this.swing.elapsed >= Math.max(0.03, this.swing.impactTime - 0.07) &&
-        this.swing.elapsed <= this.swing.impactTime + 0.15
-      ) {
+      if (this.destructChop.elapsed >= 0.04 && this.destructChop.elapsed <= this.destructChop.impactTime + 0.12) {
         if (this.heroActor.getWeaponWorldSegment(this.tmpVecA, this.tmpVecB)) {
-          this.vfx.pushBladeTrail(this.tmpVecA, this.tmpVecB, this.weaponElementColor());
+          this.vfx.pushBladeTrail(this.tmpVecA, this.tmpVecB, 0xdce4ee, 0);
         }
       }
-
-      if (!this.swing.impactFired && this.swing.elapsed >= this.swing.impactTime) {
-        this.swing.impactFired = true;
-        this.resolveMeleeImpact();
+      if (!this.destructChop.impactFired && this.destructChop.elapsed >= this.destructChop.impactTime) {
+        this.destructChop.impactFired = true;
+        const d = this.world.destructibles.find((x) => x.id === this.destructChop.targetDestructId && x.alive);
+        if (d) {
+          this.hitDestructible(d, Math.max(999, d.hp)); // Crisp 1-hit object smash!
+          this.addCameraPunch(Math.sin(this.destructChop.facing) * 0.22, Math.cos(this.destructChop.facing) * 0.22, 0.2);
+        }
       }
-
-      if (this.swing.elapsed >= this.swing.totalTime) {
-        this.swing.active = false;
+      if (this.destructChop.elapsed >= this.destructChop.totalTime) {
+        this.destructChop.active = false;
+        this.clickTarget = null;
       }
-
-      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
-      this.heroActor.root.rotation.y = this.heroFacing;
-      this.heroActor.update(dt);
       return;
     }
 
-    // 4. Deliberate Movement (Arrow Keys / Touch Stick OR Diablo Click-to-Move / Click-to-Attack!)
+    // 4. Pure Movement (Arrow Keys / Touch Joystick OR LMB Hold/Click-to-Move!)
     const stick = this.getWorldMoveInput();
     let isMoving = false;
 
@@ -2349,42 +2037,7 @@ export class ArpgGame {
       this.heroFacing = Math.atan2(stick.x, stick.z);
       isMoving = true;
     } else if (this.clickTarget) {
-      if (this.clickTarget.kind === 'enemy') {
-        const targetId = this.clickTarget.id;
-        const target = this.enemies.find((e) => e.id === targetId && !e.dead);
-        if (!target) {
-          this.clickTarget = null;
-        } else {
-          const dx = target.x - this.heroX;
-          const dz = target.z - this.heroZ;
-          const dist = Math.hypot(dx, dz);
-          const engageDist = this.getEffectiveRange() + target.archetype.radius - 0.25;
-          if (dist <= engageDist) {
-            if (this.attackCooldown <= 0) {
-              this.beginMeleeSwing(Math.atan2(dx, dz), target.id, null);
-              this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
-              this.heroActor.root.rotation.y = this.heroFacing;
-              this.heroActor.update(dt);
-              return;
-            } else {
-              this.heroFacing = Math.atan2(dx, dz);
-            }
-          } else {
-            const nx = dx / dist;
-            const nz = dz / dist;
-            const next = resolveMapCollision(
-              this.heroX + nx * moveSpeed * dt,
-              this.heroZ + nz * moveSpeed * dt,
-              HERO_BASE_STATS.radius,
-              this.world.map,
-            );
-            this.heroX = next.x;
-            this.heroZ = next.z;
-            this.heroFacing = Math.atan2(nx, nz);
-            isMoving = true;
-          }
-        }
-      } else if (this.clickTarget.kind === 'destruct') {
+      if (this.clickTarget.kind === 'destruct') {
         const destId = this.clickTarget.id;
         const d = this.world.destructibles.find((x) => x.id === destId && x.alive);
         if (!d) {
@@ -2393,16 +2046,12 @@ export class ArpgGame {
           const dx = d.x - this.heroX;
           const dz = d.z - this.heroZ;
           const dist = Math.hypot(dx, dz);
-          if (dist <= this.getEffectiveRange() + d.radius - 0.15) {
-            if (this.attackCooldown <= 0) {
-              this.beginMeleeSwing(Math.atan2(dx, dz), null, d.id);
-              this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
-              this.heroActor.root.rotation.y = this.heroFacing;
-              this.heroActor.update(dt);
-              return;
-            } else {
-              this.heroFacing = Math.atan2(dx, dz);
-            }
+          if (dist <= HERO_DUAL_AXE_LOADOUT.interactRange + d.radius - 0.15) {
+            this.beginDestructibleChop(Math.atan2(dx, dz), d.id);
+            this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+            this.heroActor.root.rotation.y = this.heroFacing;
+            this.heroActor.update(dt);
+            return;
           } else {
             const nx = dx / dist;
             const nz = dz / dist;
@@ -2428,7 +2077,7 @@ export class ArpgGame {
           const dz = es.z - this.heroZ;
           const dist = Math.hypot(dx, dz);
           if (dist < 1.55) {
-            if (this.whirlwindUnlocked) this.collectEssence(es);
+            this.collectEssence(es);
             this.clickTarget = null;
           } else {
             const next = resolveMapCollision(
@@ -2444,7 +2093,7 @@ export class ArpgGame {
           }
         }
       } else if (this.clickTarget.kind === 'point') {
-        if (this.lmbDown && this.cursorValid && this.hoveredEnemyId === null && this.hoveredDestructId === null) {
+        if (this.lmbDown && this.cursorValid && this.hoveredDestructId === null) {
           this.clickTarget.x = this.cursorWorldX;
           this.clickTarget.z = this.cursorWorldZ;
         }
@@ -2476,8 +2125,8 @@ export class ArpgGame {
         this.stepSoundTimer = 0.36;
         this.audio.playFootstep();
       }
-      this.heroActor.play('run', { loop: true, fade: 0.12, speed: 0.92 });
-    } else if (!this.swing.active && (this.heroActor.currentAnim !== 'awaken' || this.elapsed > 1.3)) {
+      this.heroActor.play('run', { loop: true, fade: 0.12, speed: 0.94 });
+    } else if (!this.destructChop.active && (this.heroActor.currentAnim !== 'awaken' || this.elapsed > 1.3)) {
       this.heroActor.play('idle', { loop: true, fade: 0.14 });
     }
 
@@ -2487,7 +2136,7 @@ export class ArpgGame {
   }
 
   // =========================================================================
-  // Human Adventurer Party AI (Territorial Aggro, Leashing, Telegraphs, Healer!)
+  // Human Adventurer Party AI
   // =========================================================================
   private updateEnemies(dt: number): void {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
@@ -2781,7 +2430,6 @@ export class ArpgGame {
     this.addCameraPunch(0, 0, 0.34);
     this.spawnLabel(`-${dmg}`, this.heroX, 2.0, this.heroZ, '#ff555c', 1.12);
 
-    // Iron Bulwark Thorns retaliation while spinning!
     if (wwStats && wwStats.thornsDmg > 0) {
       this.vfx.emitNova(this.heroX, this.heroZ, 2.8, 0xe6b85c, 0xfff0c2);
       if (attacker && !attacker.dead && Math.hypot(attacker.x - this.heroX, attacker.z - this.heroZ) <= 4.8) {
@@ -2809,101 +2457,19 @@ export class ArpgGame {
     return best;
   }
 
-  private findNearestEnemy(maxRange: number): ActiveEnemy | null {
-    let best: ActiveEnemy | null = null;
-    let bestD = maxRange;
-    for (const e of this.enemies) {
-      if (e.dead) continue;
-      const d = Math.hypot(e.x - this.heroX, e.z - this.heroZ);
-      if (d < bestD) {
-        bestD = d;
-        best = e;
-      }
-    }
-    return best;
-  }
-
-  private findNearestDestructible(maxRange: number): ActiveDestructible | null {
-    let best: ActiveDestructible | null = null;
-    let bestD = maxRange;
-    for (const d of this.world.destructibles) {
-      if (!d.alive) continue;
-      const dist = Math.hypot(d.x - this.heroX, d.z - this.heroZ);
-      if (dist < bestD) {
-        bestD = dist;
-        best = d;
-      }
-    }
-    return best;
-  }
-
-  private updateLootsAndEssences(dt: number): void {
-    // 1. Floating & auto-collecting DNA Essence Crystals (once Whirlwind is awakened at Lv 2!)
+  private updateEssences(dt: number): void {
     for (let i = this.essences.length - 1; i >= 0; i--) {
       const es = this.essences[i];
       es.crystalMesh.rotation.y += dt * 2.8;
       es.crystalMesh.position.y = 0.85 + Math.sin(this.elapsed * 3.8 + es.id) * 0.16;
-      if (this.whirlwindUnlocked && this.essencePickupDelay <= 0 && this.mode === 'play' && Math.hypot(es.x - this.heroX, es.z - this.heroZ) < 1.65) {
+      if (this.mode === 'play' && Math.hypot(es.x - this.heroX, es.z - this.heroZ) < 1.65) {
         this.collectEssence(es);
-        return; // Modal opened!
-      }
-    }
-
-    // 2. Dropped Illustrated Weapons
-    let closest: DroppedLoot | null = null;
-    let bestDist = 2.7;
-    for (const l of this.loots) {
-      if (l.weaponMesh) {
-        l.weaponMesh.rotation.y += dt * 1.8;
-        l.weaponMesh.position.y = 0.72 + Math.sin(this.elapsed * 3.2 + l.id) * 0.14;
-      }
-      const d = Math.hypot(l.x - this.heroX, l.z - this.heroZ);
-      if (d < bestDist) {
-        bestDist = d;
-        closest = l;
-      }
-    }
-
-    if (closest !== this.nearbyLoot) {
-      this.nearbyLoot = closest;
-      if (closest) {
-        const w = closest.item;
-        const col = RARITY_COLORS[w.rarity];
-        const delta = w.damage - this.heroWeapon.damage;
-        const deltaStr = delta >= 0 ? `<em class="up">+${delta}</em>` : `<em class="dn">${delta}</em>`;
-        this.lootPillEl.hidden = false;
-        this.lootPillEl.style.setProperty('--rar-col', col.hex);
-        this.lootPillEl.innerHTML = `
-          <img class="loot-thumb" src="${w.iconUrl}" alt="${w.name}" />
-          <div class="loot-info">
-            <span class="loot-rar">${col.label} 무장</span>
-            <strong>${w.name}</strong>
-            <span class="loot-stats">공격 ${w.damage} ${deltaStr} · 치명 ${Math.round(w.critChance * 100)}%</span>
-            <span class="loot-passive">✦ ${w.passiveName}: ${w.passiveDesc}</span>
-          </div>
-          <button type="button" class="loot-equip-btn" id="arpg-equip-btn">장착</button>
-        `;
-        this.lootPillEl.querySelector('#arpg-equip-btn')!.addEventListener('click', () => {
-          if (this.nearbyLoot) this.equipLoot(this.nearbyLoot);
-        });
-      } else {
-        this.lootPillEl.hidden = true;
+        return;
       }
     }
   }
 
   private updateHoverRing(): void {
-    const enemyId = this.hoveredEnemyId ?? (this.clickTarget?.kind === 'enemy' ? this.clickTarget.id : null);
-    if (enemyId !== null) {
-      const e = this.enemies.find((x) => x.id === enemyId && !x.dead);
-      if (e) {
-        this.hoverRing.visible = true;
-        this.hoverRing.position.set(e.x, 0.05, e.z);
-        this.hoverRing.scale.setScalar(e.archetype.scale * 1.12);
-        (this.hoverRing.material as THREE.MeshBasicMaterial).color.setHex(0xe84238);
-        return;
-      }
-    }
     const destId = this.hoveredDestructId ?? (this.clickTarget?.kind === 'destruct' ? this.clickTarget.id : null);
     if (destId !== null) {
       const d = this.world.destructibles.find((x) => x.id === destId && x.alive);
@@ -2912,6 +2478,16 @@ export class ArpgGame {
         this.hoverRing.position.set(d.x, 0.05, d.z);
         this.hoverRing.scale.setScalar(d.radius * 1.35);
         (this.hoverRing.material as THREE.MeshBasicMaterial).color.setHex(0xe6b84c);
+        return;
+      }
+    }
+    if (this.hoveredEnemyId !== null) {
+      const e = this.enemies.find((x) => x.id === this.hoveredEnemyId && !x.dead);
+      if (e) {
+        this.hoverRing.visible = true;
+        this.hoverRing.position.set(e.x, 0.05, e.z);
+        this.hoverRing.scale.setScalar(e.archetype.scale * 1.1);
+        (this.hoverRing.material as THREE.MeshBasicMaterial).color.setHex(0xd64038);
         return;
       }
     }
@@ -2942,6 +2518,7 @@ export class ArpgGame {
   private triggerEndModal(victory: boolean): void {
     this.mode = victory ? 'victory' : 'dead';
     this.isChannelingWhirlwind = false;
+    const st = getWhirlwindStage(this.getEvolutionPower());
     this.modalEl.hidden = false;
     this.modalEl.innerHTML = `
       <div class="modal-card compact">
@@ -2949,7 +2526,7 @@ export class ArpgGame {
         <h2>${victory ? '폭풍의 군주 승리' : '해골이 부서졌습니다'}</h2>
         <p>${
           victory
-            ? `모든 인간 원정대(${this.world.map.parties.length}개 파티)를 처단하고 지하묘역을 지켜냈습니다.<br/>Lv.${this.heroLevel} · 정수 ${this.essenceSockets.length}개 각인 · 무장 ${this.heroWeapon.name}`
+            ? `모든 인간 원정대(${this.world.map.parties.length}개 파티)를 처단하고 지하묘역을 지켜냈습니다.<br/>Lv.${this.heroLevel} · 휠윈드 ${st.stage}단계 (${st.name}) · 정수 ${this.essenceSockets.length}개`
             : `인간 원정대에게 쓰러졌습니다. 구르기(F)로 장판을 피하고, DNA 정수를 모아 휠윈드를 진화시켜 보세요.`
         }</p>
         <button type="button" class="play-cta" id="arpg-retry-btn">다시 출격</button>
@@ -2962,7 +2539,7 @@ export class ArpgGame {
   }
 
   // =========================================================================
-  // 2-Tier Line-of-Sight Fog of War & True Pitch-Black Unexplored 45° Minimap!
+  // 2-Tier Line-of-Sight Fog of War & True Pitch-Black Unexplored 45° Minimap
   // =========================================================================
   private hasGridLos(grid: RoomCode[][], c0: number, r0: number, c1: number, r1: number): boolean {
     const steps = Math.max(Math.abs(c1 - c0), Math.abs(r1 - r0)) * 2;
@@ -3005,7 +2582,6 @@ export class ArpgGame {
     ctx.arc(half, half, half - 1, 0, Math.PI * 2);
     ctx.clip();
 
-    // True Pitch-Black Unexplored Abyss (#040407 — ZERO spoiler gray tiles!)
     ctx.fillStyle = '#040407';
     ctx.fillRect(0, 0, size, size);
 
@@ -3023,7 +2599,7 @@ export class ArpgGame {
     for (let r = 0; r < MAP_ROWS; r++) {
       for (let c = 0; c < MAP_COLS; c++) {
         const vis = this.fogGrid[r * MAP_COLS + c];
-        if (vis === 0) continue; // Unexplored stays 100% pure pitch black!
+        if (vis === 0) continue;
         const code = map.grid[r][c];
         if (code === '.') continue;
 
@@ -3056,7 +2632,6 @@ export class ArpgGame {
         ctx.closePath();
         ctx.fill();
 
-        // Collect Diablo-1 crisp perimeter wall borders where walkable tile touches void!
         if (!isCellWalkable(map.grid, c, r - 1)) wallSegments.push([pN[0], pN[1], pE[0], pE[1], isLit]);
         if (!isCellWalkable(map.grid, c + 1, r)) wallSegments.push([pE[0], pE[1], pS[0], pS[1], isLit]);
         if (!isCellWalkable(map.grid, c, r + 1)) wallSegments.push([pS[0], pS[1], pW[0], pW[1], isLit]);
@@ -3064,7 +2639,6 @@ export class ArpgGame {
       }
     }
 
-    // Crisp Diablo-1 Golden/Amber Wall Perimeter Strokes
     for (const [x1, y1, x2, y2, isLit] of wallSegments) {
       ctx.strokeStyle = isLit ? 'rgba(236, 198, 118, 0.92)' : 'rgba(128, 108, 72, 0.48)';
       ctx.lineWidth = isLit ? 1.5 : 1.0;
@@ -3074,14 +2648,12 @@ export class ArpgGame {
       ctx.stroke();
     }
 
-    // Subtle warm Light Radius ring around hero
     ctx.strokeStyle = 'rgba(255, 196, 108, 0.22)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(half, half, LIGHT_RADIUS_WORLD * scale * 0.78, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Dropped DNA Essence Crystals (visible inside explored areas!)
     for (const es of this.essences) {
       const cell = worldToCell(es.x, es.z);
       if (this.fogGrid[cell.row * MAP_COLS + cell.col] === 0) continue;
@@ -3096,7 +2668,6 @@ export class ArpgGame {
       ctx.fill();
     }
 
-    // Living enemy dots — STRICTLY hidden outside active Line-of-Sight (vis === 2)!
     for (const e of this.enemies) {
       if (e.dead) continue;
       const cell = worldToCell(e.x, e.z);
@@ -3111,7 +2682,6 @@ export class ArpgGame {
       ctx.stroke();
     }
 
-    // Hero facing vision arrow in exact screen orientation!
     const fdx = Math.sin(this.heroFacing);
     const fdz = Math.cos(this.heroFacing);
     const screenAng = Math.atan2((fdx + fdz) * SQRT1_2, (fdx - fdz) * SQRT1_2);
@@ -3150,11 +2720,8 @@ export class ArpgGame {
     this.partyCountEl.textContent = `${this.defeatedParties.size}/${this.world.map.parties.length}`;
     this.xpFillEl.style.width = `${Math.min(100, (this.heroXp / Math.max(1, this.nextLevelXp)) * 100)}%`;
 
-    this.wwSlotBtn.classList.toggle('locked', !this.whirlwindUnlocked);
-    this.wwLockTagEl.hidden = this.whirlwindUnlocked;
     this.wwSlotBtn.classList.toggle('active-ch', this.isChannelingWhirlwind);
 
-    // D Potion Cooldown
     this.potionBtn.classList.toggle('on-cd', this.potionCd > 0);
     if (this.potionCd > 0) {
       this.potionMaskEl.style.transform = `scaleY(${Math.min(1, this.potionCd / HERO_BASE_STATS.potionCooldown)})`;
@@ -3164,7 +2731,6 @@ export class ArpgGame {
       this.potionCdEl.textContent = '';
     }
 
-    // F Roll Cooldown
     this.rollBtn.classList.toggle('on-cd', this.rollCd > 0);
     if (this.rollCd > 0) {
       this.rollMaskEl.style.transform = `scaleY(${Math.min(1, this.rollCd / HERO_BASE_STATS.rollCooldown)})`;
@@ -3174,11 +2740,8 @@ export class ArpgGame {
       this.rollCdEl.textContent = '';
     }
 
-    // Top-Center Diablo Target Plate
-    const clickedEnemyId = this.clickTarget?.kind === 'enemy' ? this.clickTarget.id : null;
     const targetEnemy =
       this.enemies.find((e) => !e.dead && e.id === this.hoveredEnemyId) ??
-      (clickedEnemyId !== null ? this.enemies.find((e) => !e.dead && e.id === clickedEnemyId) : undefined) ??
       this.enemies.find((e) => !e.dead && e.aggroed && e.archetype.isBoss);
 
     if (targetEnemy) {
@@ -3199,7 +2762,7 @@ export class ArpgGame {
         this.targetPlateEl.classList.remove('is-boss');
         this.targetPlateEl.classList.add('is-destruct');
         this.targetNameEl.textContent = targetDest.name;
-        this.targetRoleEl.textContent = '[좌클릭 파괴 가능]';
+        this.targetRoleEl.textContent = '[좌클릭 1타 파괴]';
         this.targetFillEl.style.width = '100%';
         this.targetHpNumEl.textContent = '';
       } else {
@@ -3246,7 +2809,6 @@ export class ArpgGame {
     this.sunLight.target.position.set(focusX, 0, focusZ);
     this.sunLight.target.updateMatrixWorld();
 
-    // Organic Diablo 1 Torchlight Radius breath centered on the Skeleton Warrior
     this.heroLight.position.set(this.heroX, 3.25, this.heroZ);
     this.heroLight.intensity = 10.5 + Math.sin(this.elapsed * 5.2) * 0.45 + Math.sin(this.elapsed * 13.7) * 0.2;
 

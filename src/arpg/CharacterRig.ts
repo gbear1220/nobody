@@ -100,6 +100,7 @@ export interface SpawnedActor {
   setColossusVisual(ratio01: number): void;
   /** Exact world-space [hilt, tip] of the equipped right-hand weapon for 3D swept blade ribbon */
   getWeaponWorldSegment(outBase: THREE.Vector3, outTip: THREE.Vector3): boolean;
+  getLeftWeaponWorldSegment(outBase: THREE.Vector3, outTip: THREE.Vector3): boolean;
   update(dt: number, throttleSkip?: boolean): void;
 }
 
@@ -393,7 +394,13 @@ export class ArpgAssetBank {
           this.handLeft.clear();
           if (left) {
             const w = bank.cloneWeaponMesh(left);
-            if (w) this.handLeft.add(w);
+            if (w) {
+              // Mirror axes/swords cleanly when dual-wielding in the left hand!
+              if (left === 'skel/Skeleton_Axe' || left === 'adv/axe_1handed' || left === 'bits/axe_C') {
+                w.scale.x *= -1;
+              }
+              this.handLeft.add(w);
+            }
           }
         }
       },
@@ -469,6 +476,16 @@ export class ArpgAssetBank {
         // KayKit weapons extend along +Y in handslot.r local space
         tmpLocalTip.set(0, this.weaponTipLength, 0);
         this.handRight.localToWorld(tmpLocalTip);
+        outTip.copy(tmpLocalTip);
+        return true;
+      },
+
+      getLeftWeaponWorldSegment(outBase: THREE.Vector3, outTip: THREE.Vector3): boolean {
+        if (!this.handLeft) return false;
+        this.root.updateMatrixWorld(true);
+        this.handLeft.getWorldPosition(outBase);
+        tmpLocalTip.set(0, this.weaponTipLength, 0);
+        this.handLeft.localToWorld(tmpLocalTip);
         outTip.copy(tmpLocalTip);
         return true;
       },

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { ArpgVfx } from './ArpgVfx';
 
 export interface WhirlwindMutationVisuals {
+  /** Sum of all socketed Essence ranks (0 = Stage 0 raw dual-axe spin -> 12+ = full storm lord!) */
+  evolutionPower: number;
   radiusMult: number;
   spinRateMult: number;
   lightning: boolean;
@@ -11,6 +13,8 @@ export interface WhirlwindMutationVisuals {
   boneDaggers: boolean;
   ironBulwark: boolean;
   bloodLeech: boolean;
+  windstrider: boolean;
+  shatterSteel: boolean;
   baseWeaponHex: number;
 }
 
@@ -386,14 +390,20 @@ export class WhirlwindCyclone3D {
     this.root.position.set(heroX, 0, heroZ);
 
     const ease = 1 - Math.pow(1 - this.chargeEnvelope, 3);
+    const power = Math.max(0, vis.evolutionPower);
     this.currentScale += (vis.radiusMult - this.currentScale) * Math.min(1, dt * 8);
+
+    // Progressive Stage-0 -> Stage-4 visual scaling!
+    // At power=0 (fresh start): ZERO funnel, ZERO rings, ZERO shards — ONLY subtle floor scuff dust around the fast-spinning dual-axe hero!
+    const funnelProg = THREE.MathUtils.clamp((power - 4) / 6, 0, 1);
+    const innerProg = THREE.MathUtils.clamp((power - 0.5) / 4.5, 0, 1);
     const xzScale = (0.38 + 0.62 * ease) * this.currentScale;
-    const yScale = (0.45 + 0.55 * ease) * (1 + (this.currentScale - 1) * 0.42);
+    const yScale = (0.42 + 0.58 * ease) * (0.68 + 0.32 * funnelProg) * (1 + (this.currentScale - 1) * 0.35);
     this.root.scale.set(xzScale, yScale, xzScale);
 
     // Choose layered elemental palette (Primary outer funnel + Secondary inner core!)
     let primaryHex = vis.baseWeaponHex;
-    let secondaryHex = 0xfff0cc;
+    let secondaryHex = 0xefe8d8;
     if (vis.flameTrail) {
       primaryHex = 0xff5a1f;
       secondaryHex = vis.lightning ? 0x6ceeff : 0xffd86b;
@@ -409,84 +419,139 @@ export class WhirlwindCyclone3D {
     } else if (vis.bloodLeech) {
       primaryHex = 0xd92638;
       secondaryHex = 0xff8a7a;
+    } else if (vis.windstrider) {
+      primaryHex = 0x72ebb0;
+      secondaryHex = 0xd8fff0;
+    } else if (vis.shatterSteel) {
+      primaryHex = 0xd8e0ec;
+      secondaryHex = 0xffffff;
     }
 
-    this.outerMat.color.setHex(primaryHex);
-    this.outerMat.opacity = 0.62 * ease;
-    this.innerMat.color.setHex(secondaryHex);
-    this.innerMat.opacity = 0.82 * ease;
-    this.groundDustMat.opacity = 0.52 * ease;
-    this.groundShearMat.color.setHex(vis.gravity ? 0xb878ff : primaryHex);
-    this.groundShearMat.opacity = 0.42 * ease;
+    // Layer 1: Outer Inverted Tornado Funnel (awakens gently at power >= 5, reaches full storm at power 10+!)
+    this.outerFunnel.visible = power >= 5;
+    if (this.outerFunnel.visible) {
+      this.outerMat.color.setHex(primaryHex);
+      this.outerMat.opacity = (0.22 + 0.38 * funnelProg) * ease;
+      const fSc = 0.72 + 0.28 * funnelProg;
+      this.outerFunnel.scale.set(fSc, 0.78 + 0.22 * funnelProg, fSc);
+    }
 
-    this.slashMats[0].color.setHex(0xfff2d2);
+    // Layer 2: Inner Counter-Rotating Wind-Wisp Core (awakens subtly at power >= 1!)
+    this.innerCore.visible = power >= 1;
+    if (this.innerCore.visible) {
+      this.innerMat.color.setHex(secondaryHex);
+      this.innerMat.opacity = (0.24 + 0.5 * innerProg) * ease;
+      const iSc = 0.7 + 0.3 * innerProg;
+      this.innerCore.scale.set(iSc, 0.62 + 0.38 * innerProg, iSc);
+    }
+
+    // Layer 3: Tilted Gyroscopic Orbital Slash Rings (1 ring at power >= 3, 2 at >= 5, 3 at >= 7!)
+    const ringUnlockThresholds = [3, 5, 7];
+    this.slashMats[0].color.setHex(vis.shatterSteel ? 0xffffff : 0xf2e8d2);
     this.slashMats[1].color.setHex(primaryHex);
     this.slashMats[2].color.setHex(secondaryHex);
-    for (const sm of this.slashMats) sm.opacity = 0.88 * ease;
+    for (let i = 0; i < 3; i++) {
+      const unlocked = power >= ringUnlockThresholds[i];
+      this.slashPivots[i].visible = unlocked;
+      if (unlocked) {
+        const ringFade = THREE.MathUtils.clamp((power - ringUnlockThresholds[i] + 1) / 3, 0.45, 1);
+        this.slashMats[i].opacity = 0.78 * ringFade * ease;
+      }
+    }
+
+    // Layer 4: Subtle Foot-Scuff Ground Dust (Stage 0 = compact & faint, grows smoothly with power!)
+    const dustScale = power === 0 ? 0.48 : 0.62 + 0.38 * Math.min(1, power / 8);
+    this.groundDust.scale.setScalar(dustScale);
+    this.groundDustMat.opacity = (power === 0 ? 0.22 : 0.32 + 0.22 * Math.min(1, power / 8)) * ease;
+
+    // Ground Wind-Shear Glow Ring (ONLY appears once gravity pull is active OR power >= 4!)
+    this.groundShear.visible = vis.gravity || power >= 4;
+    if (this.groundShear.visible) {
+      this.groundShearMat.color.setHex(vis.gravity ? 0xb878ff : primaryHex);
+      this.groundShearMat.opacity = (vis.gravity ? 0.44 : 0.22 + 0.2 * funnelProg) * ease;
+    }
 
     const spd = vis.spinRateMult;
 
-    // Layer 1 & 2: Counter-rotating tornado cones + diagonal UV scrolling!
-    this.outerFunnel.rotation.y += dt * 8.2 * spd;
-    this.outerWindTex.offset.x -= dt * 2.8 * spd;
-    // Reverse vertical scroll when Gravity Pull is active so tornado visually sucks inward/down!
-    this.outerWindTex.offset.y += (vis.gravity ? 2.2 : -1.9) * dt * spd;
+    // Layer 1 & 2 animation
+    if (this.outerFunnel.visible) {
+      this.outerFunnel.rotation.y += dt * 9.5 * spd;
+      this.outerWindTex.offset.x -= dt * 3.1 * spd;
+      this.outerWindTex.offset.y += (vis.gravity ? 2.4 : -2.1) * dt * spd;
+    }
+    if (this.innerCore.visible) {
+      this.innerCore.rotation.y -= dt * 15.0 * spd;
+      this.innerBladeTex.offset.x += dt * 4.8 * spd;
+      this.innerBladeTex.offset.y -= dt * 3.2 * spd;
+    }
 
-    this.innerCore.rotation.y -= dt * 13.0 * spd;
-    this.innerBladeTex.offset.x += dt * 4.4 * spd;
-    this.innerBladeTex.offset.y -= dt * 3.0 * spd;
-
-    // Layer 3: Gyroscopic tilted slash rings
-    const ringSpins = [20.5, 25.0, -17.5];
-    const precess = [2.8, -3.5, 2.2];
+    // Layer 3 animation
+    const ringSpins = [22.5, 27.0, -19.5];
+    const precess = [3.0, -3.8, 2.4];
     for (let i = 0; i < 3; i++) {
+      if (!this.slashPivots[i].visible) continue;
       this.slashMeshes[i].rotation.y += dt * ringSpins[i] * spd;
       this.slashPivots[i].rotation.y += dt * precess[i] * spd;
     }
 
-    // Layer 4: Ground suction spiral & gravity implosion pulse
-    this.groundDust.rotation.y += dt * 11.5 * spd;
-    this.groundShear.rotation.y += dt * (vis.gravity ? -18.0 : 16.5) * spd;
-    if (vis.gravity) {
-      const imp = 1.48 - ((this.time * 2.3) % 1) * 0.95;
-      this.groundShear.scale.setScalar(imp);
-    } else {
-      this.groundShear.scale.setScalar(1 + Math.sin(this.time * 14) * 0.06);
+    // Layer 4 animation
+    this.groundDust.rotation.y += dt * 14.5 * spd;
+    if (this.groundShear.visible) {
+      this.groundShear.rotation.y += dt * (vis.gravity ? -20.0 : 18.0) * spd;
+      if (vis.gravity) {
+        const imp = 1.48 - ((this.time * 2.3) % 1) * 0.95;
+        this.groundShear.scale.setScalar(imp);
+      } else {
+        this.groundShear.scale.setScalar(0.82 + 0.18 * funnelProg + Math.sin(this.time * 14) * 0.05);
+      }
     }
 
-    // Layer 5: 42 Helical orbiting shards & sparks
-    this.tmpColA.setHex(primaryHex);
-    this.tmpColB.setHex(secondaryHex);
-    for (let i = 0; i < this.shards.length; i++) {
-      const p = this.shards[i];
-      p.heightNorm = (p.heightNorm + p.riseSpeed * dt * spd) % 1.0;
-      const funnelR = 0.56 + 1.82 * Math.pow(p.heightNorm, 1.3) + p.radialOff;
-      const omega = (9.5 + (1 - p.heightNorm) * 11.0) * spd;
-      p.angle += omega * dt;
-      const fade = Math.min(p.heightNorm / 0.14, (1 - p.heightNorm) / 0.18, 1);
-      this.dummy.position.set(Math.cos(p.angle) * funnelR, 0.15 + p.heightNorm * 2.45, Math.sin(p.angle) * funnelR);
-      this.dummy.rotation.set(p.tumbleX + this.time * 8, -p.angle, Math.PI * 0.35);
-      this.dummy.scale.setScalar(p.scale * fade * ease);
-      this.dummy.updateMatrix();
-      this.shardsMesh.setMatrixAt(i, this.dummy.matrix);
-      this.shardsMesh.setColorAt(i, i % 2 === 0 ? this.tmpColA : this.tmpColB);
+    // Layer 5: Helical Orbiting Shards (scales progressively from 0 at power < 6 up to 42 at power 12+!)
+    const activeShardCount = power < 6 ? 0 : Math.min(42, (power - 5) * 6);
+    this.shardsMesh.visible = activeShardCount > 0;
+    if (activeShardCount > 0) {
+      this.tmpColA.setHex(primaryHex);
+      this.tmpColB.setHex(secondaryHex);
+      for (let i = 0; i < this.shards.length; i++) {
+        if (i >= activeShardCount) {
+          this.dummy.position.set(0, -30, 0);
+          this.dummy.scale.setScalar(0.001);
+          this.dummy.updateMatrix();
+          this.shardsMesh.setMatrixAt(i, this.dummy.matrix);
+          continue;
+        }
+        const p = this.shards[i];
+        p.heightNorm = (p.heightNorm + p.riseSpeed * dt * spd) % 1.0;
+        const funnelR = 0.56 + 1.82 * Math.pow(p.heightNorm, 1.3) + p.radialOff;
+        const omega = (10.5 + (1 - p.heightNorm) * 12.0) * spd;
+        p.angle += omega * dt;
+        const fade = Math.min(p.heightNorm / 0.14, (1 - p.heightNorm) / 0.18, 1);
+        this.dummy.position.set(Math.cos(p.angle) * funnelR, 0.15 + p.heightNorm * 2.35, Math.sin(p.angle) * funnelR);
+        this.dummy.rotation.set(p.tumbleX + this.time * 8, -p.angle, Math.PI * 0.35);
+        this.dummy.scale.setScalar(p.scale * fade * ease);
+        this.dummy.updateMatrix();
+        this.shardsMesh.setMatrixAt(i, this.dummy.matrix);
+        this.shardsMesh.setColorAt(i, i % 2 === 0 ? this.tmpColA : this.tmpColB);
+      }
+      this.shardsMesh.instanceMatrix.needsUpdate = true;
+      if (this.shardsMesh.instanceColor) this.shardsMesh.instanceColor.needsUpdate = true;
     }
-    this.shardsMesh.instanceMatrix.needsUpdate = true;
-    if (this.shardsMesh.instanceColor) this.shardsMesh.instanceColor.needsUpdate = true;
 
-    // Toggle & spin mutation sub-visuals
+    // Toggle & spin per-Essence signature sub-visuals (immediate visual reward the moment you pick that Essence!)
     this.daggerOrbitGroup.visible = vis.boneDaggers;
-    if (vis.boneDaggers) this.daggerOrbitGroup.rotation.y -= dt * 11.5 * spd;
+    if (vis.boneDaggers) this.daggerOrbitGroup.rotation.y -= dt * 13.5 * spd;
 
     this.shieldOrbitGroup.visible = vis.ironBulwark;
-    if (vis.ironBulwark) this.shieldOrbitGroup.rotation.y += dt * 5.5;
+    if (vis.ironBulwark) this.shieldOrbitGroup.rotation.y += dt * 6.5;
 
     this.frostMistGroup.visible = vis.frost;
-    if (vis.frost) this.frostMistGroup.rotation.y -= dt * 4.5;
+    if (vis.frost) this.frostMistGroup.rotation.y -= dt * 5.2;
 
-    // Cyclone Elemental Dynamic Light
+    // Cyclone Elemental Dynamic Light (0 at Stage 0 -> scales gently as elemental upgrades stack!)
     this.cycloneLight.color.setHex(primaryHex);
-    this.cycloneLight.intensity = (vis.lightning || vis.flameTrail ? 4.8 : 2.2) * ease;
+    const hasElement = vis.lightning || vis.flameTrail || vis.frost || vis.gravity || vis.bloodLeech;
+    this.cycloneLight.intensity =
+      power === 0 ? 0 : (hasElement ? 2.4 + 2.2 * funnelProg : 0.8 + 1.4 * funnelProg) * ease;
 
     // Lightning Funnel Arcs (crackling straight across the 3D tornado wall!)
     if (active && vis.lightning) {

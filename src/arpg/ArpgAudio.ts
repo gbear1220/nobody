@@ -1,5 +1,3 @@
-import type { ItemRarity } from './types';
-
 type SfxKey =
   | 'swish1'
   | 'swish2'
@@ -331,10 +329,10 @@ export class ArpgAudio {
     this.playSubThump(100, 36, 0.15, 0.42);
   }
 
-  public playLootDrop(rarity: ItemRarity): void {
+  public playEssenceChime(major = false): void {
     this.ensureUnlocked();
-    this.playSample('steel_draw', { volume: rarity === 'unique' || rarity === 'rare' ? 0.72 : 0.45, rate: rarity === 'unique' ? 0.86 : 1.08 });
-    this.playSample('coin2', { volume: 0.62, rate: rarity === 'unique' ? 0.92 : 1.1 });
+    this.playSample('steel_draw', { volume: major ? 0.72 : 0.48, rate: major ? 0.88 : 1.12 });
+    this.playSample('coin2', { volume: 0.62, rate: major ? 0.94 : 1.15 });
   }
 
   public playUiClick(): void {

@@ -1,5 +1,3 @@
-export type ItemRarity = 'common' | 'magic' | 'rare' | 'unique';
-
 export type CharacterModelId =
   | 'Skeleton_Warrior'
   | 'Knight'
@@ -78,21 +76,12 @@ export interface DuoResonanceDef {
   accentHex: string;
 }
 
-export interface WeaponItem {
-  id: string;
-  baseId: string;
+export interface WhirlwindStageMeta {
+  stage: number;
+  minPower: number;
   name: string;
-  rarity: ItemRarity;
-  iconUrl: string;
-  rightAsset: WeaponAssetId;
-  leftAsset?: WeaponAssetId;
-  damage: number;
-  attackInterval: number;
-  critChance: number;
-  range: number;
-  element?: 'physical' | 'fire' | 'frost' | 'lightning';
-  passiveName: string;
-  passiveDesc: string;
+  subtitle: string;
+  accentHex: string;
 }
 
 export type PartyRole = 'tank' | 'melee' | 'ranged' | 'mage' | 'healer' | 'boss';
@@ -121,13 +110,6 @@ export interface EnemyArchetype {
   frontalBlock?: number;
 }
 
-export const RARITY_COLORS: Record<ItemRarity, { hex: string; num: number; label: string }> = {
-  common: { hex: '#d8d2c6', num: 0xd8d2c6, label: '일반' },
-  magic: { hex: '#5f94ff', num: 0x5f94ff, label: '마법' },
-  rare: { hex: '#f2c744', num: 0xf2c744, label: '희귀' },
-  unique: { hex: '#f08238', num: 0xf08238, label: '고유' },
-};
-
 export const DNA_FAMILY_META: Record<DnaFamily, { label: string; colorHex: string; colorNum: number }> = {
   melee: { label: '근접 · 강철 정수', colorHex: '#e85848', colorNum: 0xe85848 },
   ranged: { label: '원거리 · 질풍 정수', colorHex: '#52e090', colorNum: 0x52e090 },
@@ -135,126 +117,95 @@ export const DNA_FAMILY_META: Record<DnaFamily, { label: string; colorHex: strin
 };
 
 export const HERO_BASE_STATS = {
-  name: '무명 해골 전사',
+  name: '무명 쌍도끼 해골 전사',
   title: '지하묘역의 잊혀진 고유 개체',
-  maxHp: 230,
-  moveSpeed: 4.5,
+  maxHp: 240,
+  moveSpeed: 4.65,
   radius: 0.46,
   potionCooldown: 13.0,
-  rollCooldown: 2.2,
+  rollCooldown: 2.1,
 };
 
-export const HERO_STARTER_WEAPON: WeaponItem = {
-  id: 'w_starter_blade',
-  baseId: 'w_starter_blade',
-  name: '녹슨 묘지기의 검',
-  rarity: 'common',
-  iconUrl: '/assets/arpg/ui/weapons/w_starter_blade.png',
-  rightAsset: 'skel/Skeleton_Blade',
-  leftAsset: 'skel/Skeleton_Shield_Small_A',
-  damage: 24,
-  attackInterval: 0.78,
-  critChance: 0.12,
-  range: 2.35,
-  element: 'physical',
-  passiveName: '오래된 강철',
-  passiveDesc: '기본 3연타 검격과 휠윈드의 균형 잡힌 시작 무장',
+/**
+ * Permanent Dual-Axe Viking Skeleton Loadout (NO weapon drops / NO item swapping!)
+ * Visual & combat progression happens 100% through Whirlwind Evolution!
+ */
+export const HERO_DUAL_AXE_LOADOUT = {
+  name: '쌍수 해골 전투도끼',
+  rightAsset: 'skel/Skeleton_Axe' as WeaponAssetId,
+  leftAsset: 'skel/Skeleton_Axe' as WeaponAssetId,
+  baseDamage: 28,
+  baseCrit: 0.14,
+  baseRange: 2.35,
+  interactRange: 2.45,
 };
 
-export const WEAPON_LOOT_POOL: WeaponItem[] = [
+/**
+ * Progressive Whirlwind Visual Evolution Ladder:
+ *  Stage 0 (0 upgrades): Pure blazing-fast dual-axe spin + crisp dual steel blade trails ONLY!
+ *  Stage 1 (1-2): Tight inner wind wisps + first Essence signature effect
+ *  Stage 2 (3-4): Tilted orbital slash-arc rings awaken
+ *  Stage 3 (5-7): 3D volumetric tornado funnel + rising bone/spark shards awaken
+ *  Stage 4 (8+): Full Storm Lord cataclysm cyclone!
+ */
+export const WHIRLWIND_STAGES: WhirlwindStageMeta[] = [
   {
-    id: 'w_iron_cleaver',
-    baseId: 'w_iron_cleaver',
-    name: '피묻은 도살자 도끼',
-    rarity: 'magic',
-    iconUrl: '/assets/arpg/ui/weapons/w_iron_cleaver.png',
-    rightAsset: 'skel/Skeleton_Axe',
-    leftAsset: 'skel/Skeleton_Shield_Large_A',
-    damage: 33,
-    attackInterval: 0.75,
-    critChance: 0.16,
-    range: 2.5,
-    element: 'physical',
-    passiveName: '갑옷 쪼개기',
-    passiveDesc: '방패 기사 정면 피해 경감 50% 무시',
+    stage: 0,
+    minPower: 0,
+    name: '원초적 쌍도끼 회전',
+    subtitle: '순수 고속 회전 · 쌍도끼 궤적',
+    accentHex: '#d8d2c6',
   },
   {
-    id: 'w_knight_steel',
-    baseId: 'w_knight_steel',
-    name: '강철 십자군 장검',
-    rarity: 'magic',
-    iconUrl: '/assets/arpg/ui/weapons/w_knight_steel.png',
-    rightAsset: 'adv/sword_1handed',
-    leftAsset: 'adv/shield_badge',
-    damage: 36,
-    attackInterval: 0.7,
-    critChance: 0.2,
-    range: 2.55,
-    element: 'physical',
-    passiveName: '예리한 검날',
-    passiveDesc: '휠윈드 치명타 확률 +8% 추가 증가',
+    stage: 1,
+    minPower: 1,
+    name: '바람을 가르는 칼날',
+    subtitle: '내부 풍압 기류 각성',
+    accentHex: '#63d8ff',
   },
   {
-    id: 'w_frost_greatsword',
-    baseId: 'w_frost_greatsword',
-    name: '서리 서약 대검',
-    rarity: 'rare',
-    iconUrl: '/assets/arpg/ui/weapons/w_frost_greatsword.png',
-    rightAsset: 'bits/sword_E',
-    leftAsset: 'bits/shield_C',
-    damage: 45,
-    attackInterval: 0.72,
-    critChance: 0.22,
-    range: 2.75,
-    element: 'frost',
-    passiveName: '혹한의 서약',
-    passiveDesc: '적중 시 2초간 한기 둔화 · 휠윈드 반경 +12%',
+    stage: 2,
+    minPower: 3,
+    name: '참격의 소용돌이',
+    subtitle: '궤도 참격 링 출현',
+    accentHex: '#f0b848',
   },
   {
-    id: 'w_storm_hammer',
-    baseId: 'w_storm_hammer',
-    name: '천둥 파쇄 전투망치',
-    rarity: 'rare',
-    iconUrl: '/assets/arpg/ui/weapons/w_storm_hammer.png',
-    rightAsset: 'bits/hammer_B',
-    leftAsset: 'adv/shield_spikes',
-    damage: 50,
-    attackInterval: 0.76,
-    critChance: 0.25,
-    range: 2.7,
-    element: 'lightning',
-    passiveName: '뇌격 파쇄',
-    passiveDesc: '치명타 적중 시 주변 적에게 연쇄 번개 방출',
+    stage: 3,
+    minPower: 5,
+    name: '지하묘역의 회오리',
+    subtitle: '3D 입체 회오리 깔때기 전개',
+    accentHex: '#ff7d38',
   },
   {
-    id: 'w_cinder_halberd',
-    baseId: 'w_cinder_halberd',
-    name: '잿빛 군주의 미늘창',
-    rarity: 'unique',
-    iconUrl: '/assets/arpg/ui/weapons/w_cinder_halberd.png',
-    rightAsset: 'bits/halberd',
-    damage: 64,
-    attackInterval: 0.72,
-    critChance: 0.3,
-    range: 3.15,
-    element: 'fire',
-    passiveName: '고유 · 군주의 폭풍',
-    passiveDesc: '휠윈드 피해 +25% · 회전 반경 +20% · 화염 폭발 유발',
+    stage: 4,
+    minPower: 8,
+    name: '대재앙 폭풍의 군주',
+    subtitle: '완전체 토네이도 · 파편 폭풍',
+    accentHex: '#ff4f42',
   },
 ];
 
+export function getWhirlwindStage(evolutionPower: number): WhirlwindStageMeta {
+  let matched = WHIRLWIND_STAGES[0];
+  for (const s of WHIRLWIND_STAGES) {
+    if (evolutionPower >= s.minPower) matched = s;
+  }
+  return matched;
+}
+
 /**
  * 12 Class-Typed Whirlwind Essences (3 Enemy DNA Families × 4)
- * Inspired by Path of Exile Support Gems, Last Epoch Warpath, Diablo 3/4 Runes & Hades Boons!
+ * Each Essence progressively adds both a distinct mechanic AND a distinct visual layer!
  */
 export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   // === 근접 DNA (강철/선봉) ===
   crush_shockwave: {
     id: 'crush_shockwave',
     family: 'melee',
-    name: '분쇄 강타',
+    name: '분쇄 충격파',
     shortTag: '공격력·충격파',
-    desc: '휠윈드 공격력이 크게 상승하고 주기적으로 강철 충격파를 방출합니다.',
+    desc: '휠윈드 공격력이 상승하고 주기적으로 강철 충격파 링을 방출합니다.',
     rankDesc: ['휠윈드 피해 +22% · 6틱마다 충격파', '휠윈드 피해 +40% · 5틱마다 충격파', '휠윈드 피해 +62% · 4틱마다 충격파'],
     iconUrl: '/assets/arpg/ui/icon-e.png',
     accentHex: '#e85848',
@@ -263,9 +214,9 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   iron_bulwark: {
     id: 'iron_bulwark',
     family: 'melee',
-    name: '철벽 회전',
+    name: '철벽 방패진',
     shortTag: '피해감소·가시',
-    desc: '휠윈드 회전 중 철갑 방패가 둘러져 받는 피해가 줄고 피격 시 반격합니다.',
+    desc: '회전 주위에 4장의 철갑 방패가 공전하며 받는 피해를 줄이고 가시로 반격합니다.',
     rankDesc: ['회전 중 피해감소 20% · 가시 반사', '회전 중 피해감소 32% · 강한 가시 반사', '회전 중 피해감소 44% · 폭발 가시 반사'],
     iconUrl: '/assets/arpg/ui/icon-crest.png',
     accentHex: '#d97a48',
@@ -274,9 +225,9 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   blood_funnel: {
     id: 'blood_funnel',
     family: 'melee',
-    name: '선혈 회오리',
+    name: '선혈 착취',
     shortTag: '적중 흡혈',
-    desc: '휠윈드가 적을 베어낼 때마다 생명력을 흡수해 전투 지속력이 급상승합니다.',
+    desc: '도끼 궤적이 선혈빛으로 물들며 적중할 때마다 생명력을 흡수합니다.',
     rankDesc: ['휠윈드 적중 시 HP +2 회복(치명 2배)', '휠윈드 적중 시 HP +3.5 회복(치명 2배)', '휠윈드 적중 시 HP +5 회복(치명 2배)'],
     iconUrl: '/assets/arpg/ui/icon-d.png',
     accentHex: '#d62b3c',
@@ -285,9 +236,9 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   shatter_vortex: {
     id: 'shatter_vortex',
     family: 'melee',
-    name: '파괴의 소용돌이',
+    name: '처형 톱날',
     shortTag: '방패관통·처형',
-    desc: '적의 방패 막기를 완전 관통하고 빈사 상태의 일반 모험가를 즉사 처형합니다.',
+    desc: '백은빛 강철 섬광이 방패 막기를 관통하고 빈사 모험가를 즉사 처형합니다.',
     rankDesc: ['방패 관통 100% · 피해 +14% · 15% 처형', '방패 관통 100% · 피해 +26% · 20% 처형', '방패 관통 100% · 피해 +38% · 25% 처형'],
     iconUrl: '/assets/arpg/ui/icon-lmb.png',
     accentHex: '#f08c42',
@@ -298,10 +249,10 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   colossal_tempest: {
     id: 'colossal_tempest',
     family: 'ranged',
-    name: '거대 폭풍',
-    shortTag: '반경 대폭 확장',
-    desc: '3D 회오리 자체가 거대해지며 휠윈드 타격 범위가 압도적으로 넓어집니다.',
-    rankDesc: ['휠윈드 반경 +28%', '휠윈드 반경 +52%', '휠윈드 반경 +78%'],
+    name: '거대 회오리',
+    shortTag: '반경 단계 확장',
+    desc: '도끼 궤적과 회오리 반경이 눈에 띄게 확장되어 광역 장악력이 커집니다.',
+    rankDesc: ['휠윈드 반경 +22%', '휠윈드 반경 +44%', '휠윈드 반경 +70%'],
     iconUrl: '/assets/arpg/ui/icon-q.png',
     accentHex: '#52e090',
     maxRank: 3,
@@ -309,9 +260,9 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   gale_overdrive: {
     id: 'gale_overdrive',
     family: 'ranged',
-    name: '질풍 가속',
-    shortTag: '공속·치명 가속',
-    desc: '회오리의 회전 속도와 타격 빈도가 폭주하며 치명타 확률이 올라갑니다.',
+    name: '질풍 과부하',
+    shortTag: '회전속도·치명',
+    desc: '해골의 회전 속도와 타격 빈도가 폭주하며 치명타 확률이 크게 오릅니다.',
     rankDesc: ['회전·타격속도 +28% · 치명 +6%', '회전·타격속도 +50% · 치명 +12%', '회전·타격속도 +75% · 치명 +18%'],
     iconUrl: '/assets/arpg/ui/icon-f.png',
     accentHex: '#63f0b8',
@@ -331,9 +282,9 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   blade_hail: {
     id: 'blade_hail',
     family: 'ranged',
-    name: '칼날 비',
-    shortTag: '360° 뼈 단검',
-    desc: '회오리 외곽에 뼈 단검이 회전하며 주기적으로 사방으로 관통 단검을 사출합니다.',
+    name: '회전 칼날 사출',
+    shortTag: '360° 관통 단검',
+    desc: '회전 외곽에 뼈 단검이 공전하며 주기적으로 사방으로 관통 단검을 쏘아냅니다.',
     rankDesc: ['0.65초마다 뼈 단검 4발 사출', '0.50초마다 뼈 단검 6발 사출', '0.38초마다 뼈 단검 8발 사출'],
     iconUrl: '/assets/arpg/ui/icon-lmb.png',
     accentHex: '#a4f5a8',
@@ -344,10 +295,10 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   thunder_arc: {
     id: 'thunder_arc',
     family: 'magic',
-    name: '뇌전 폭풍',
+    name: '뇌전 방전',
     shortTag: '연쇄 번개 방전',
-    desc: '회오리에 번개가 휘감기며 주변 모험가들에게 3D 연쇄 번개를 쏟아냅니다.',
-    rankDesc: ['0.58초마다 2연쇄 번개(무기 65%)', '0.44초마다 3연쇄 번개(무기 90%)', '0.32초마다 4연쇄 번개(무기 120%)'],
+    desc: '회전 주위에 푸른 번개가 휘감기며 주변 모험가들에게 3D 연쇄 번개를 쏟아냅니다.',
+    rankDesc: ['0.58초마다 2연쇄 번개(기본 65%)', '0.44초마다 3연쇄 번개(기본 90%)', '0.32초마다 4연쇄 번개(기본 120%)'],
     iconUrl: '/assets/arpg/ui/icon-r.png',
     accentHex: '#5ce4ff',
     maxRank: 3,
@@ -355,10 +306,10 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   inferno_wake: {
     id: 'inferno_wake',
     family: 'magic',
-    name: '지옥불 회오리',
+    name: '지옥불 궤적',
     shortTag: '화염 지대 흔적',
-    desc: '회오리가 화염으로 타오르며 지나간 바닥마다 불타는 마그마 지대를 남깁니다.',
-    rankDesc: ['화염 흔적 생성(틱당 무기 42%)', '강화 화염 흔적(틱당 무기 60%)', '지옥 화염 흔적(틱당 무기 82%)'],
+    desc: '도끼와 회오리가 불타오르며 지나간 바닥마다 마그마 지대를 남깁니다.',
+    rankDesc: ['화염 흔적 생성(틱당 기본 42%)', '강화 화염 흔적(틱당 기본 60%)', '지옥 화염 흔적(틱당 기본 82%)'],
     iconUrl: '/assets/arpg/ui/icon-q.png',
     accentHex: '#ff6e30',
     maxRank: 3,
@@ -368,7 +319,7 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
     family: 'magic',
     name: '서리 폭풍',
     shortTag: '한기 둔화·빙결',
-    desc: '회오리 주변에 얼음 안개가 퍼져 적을 크게 둔화시키고 빙결 추가 피해를 줍니다.',
+    desc: '회전 주변에 얼음 안개가 퍼져 적을 둔화시키고 빙결 추가 피해를 줍니다.',
     rankDesc: ['한기 둔화 35% · 빙결 적 피해 +20%', '한기 둔화 48% · 빙결 적 피해 +32%', '한기 둔화 60% · 빙결 적 피해 +45%'],
     iconUrl: '/assets/arpg/ui/icon-r.png',
     accentHex: '#7ad8ff',
@@ -377,9 +328,9 @@ export const ESSENCE_POOL: Record<EssenceId, EssenceDef> = {
   void_pull: {
     id: 'void_pull',
     family: 'magic',
-    name: '공허 흡인',
-    shortTag: '주변 적 끌어당김',
-    desc: '회오리가 역회전 중력장을 형성해 주변 원거리·치유사 모험가를 중심으로 빨아들입니다.',
+    name: '중력 소용돌이',
+    shortTag: '주변 적 흡인',
+    desc: '보랏빛 역회전 중력장을 형성해 원거리·치유사 모험가를 중심으로 빨아들입니다.',
     rankDesc: ['반경 5.5m 적 지속 흡인', '반경 6.8m 강한 적 지속 흡인', '반경 8.0m 압도적 흡인 · 피해 +18%'],
     iconUrl: '/assets/arpg/ui/icon-w.png',
     accentHex: '#a575ff',

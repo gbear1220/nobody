@@ -14,13 +14,14 @@ import {
   DUO_RESONANCES,
   ENEMY_ARCHETYPES,
   ESSENCE_POOL,
-  HERO_STARTER_WEAPON,
-  WEAPON_LOOT_POOL,
+  getWhirlwindStage,
+  HERO_DUAL_AXE_LOADOUT,
+  WHIRLWIND_STAGES,
 } from '@/arpg/types';
 
 const ARPG_ASSETS_ROOT = path.resolve(process.cwd(), 'public/assets/arpg');
 
-describe('NOBODY — Single-Signature-Skill Whirlwind Evolution ARPG', () => {
+describe('NOBODY — Pure Dual-Axe Whirlwind Evolution ARPG', () => {
   it('builds a balanced non-rectangular 100% 3D catacomb map with real floor tiles, walls, torches, destructibles, and 5 human adventurer parties', () => {
     const map = buildCatacombMap(2026);
 
@@ -50,7 +51,6 @@ describe('NOBODY — Single-Signature-Skill Whirlwind Evolution ARPG', () => {
       expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, d.asset)), `Missing destructible GLTF: ${d.asset}`).toBe(true);
     }
 
-    // 5 Handcrafted Human Adventurer Parties with class-typed DNA families
     expect(map.parties).toHaveLength(5);
     const rolesPresent = new Set<string>();
     const familiesPresent = new Set<string>();
@@ -85,7 +85,14 @@ describe('NOBODY — Single-Signature-Skill Whirlwind Evolution ARPG', () => {
     expect(pushed.z).toBeGreaterThan(tileCenter.z - 1.3);
   });
 
-  it('defines 12 class-typed Whirlwind Essences (4 per DNA family) and 6 valid cross-DNA Duo Resonances', () => {
+  it('defines progressive 5-stage Whirlwind evolution, 12 Essences (4 per DNA family), and 6 Duo Resonances', () => {
+    expect(WHIRLWIND_STAGES).toHaveLength(5);
+    expect(getWhirlwindStage(0).stage).toBe(0);
+    expect(getWhirlwindStage(1).stage).toBe(1);
+    expect(getWhirlwindStage(3).stage).toBe(2);
+    expect(getWhirlwindStage(5).stage).toBe(3);
+    expect(getWhirlwindStage(9).stage).toBe(4);
+
     const essences = Object.values(ESSENCE_POOL);
     expect(essences).toHaveLength(12);
     expect(essences.filter((e) => e.family === 'melee')).toHaveLength(4);
@@ -105,32 +112,17 @@ describe('NOBODY — Single-Signature-Skill Whirlwind Evolution ARPG', () => {
     }
   });
 
-  it('preserves human skin/eye cells in KayKit recolors and has all illustrated weapon portraits, UI borders, weapons & CC0 SFX on disk', () => {
+  it('equips permanent dual Skeleton Axes and has all KayKit palettes, UI borders, and CC0 SFX on disk', () => {
+    expect(HERO_DUAL_AXE_LOADOUT.rightAsset).toBe('skel/Skeleton_Axe');
+    expect(HERO_DUAL_AXE_LOADOUT.leftAsset).toBe('skel/Skeleton_Axe');
+    expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'weapons', `${HERO_DUAL_AXE_LOADOUT.rightAsset}.gltf`))).toBe(true);
+
     expect(swatchCellRect(0, 0, 1024, 1024)).toEqual({ x: 0, y: 0, w: 128, h: 256 });
     for (const [paletteId, spec] of Object.entries(KAYKIT_PALETTES)) {
       if (paletteId.startsWith('skel_')) continue;
       for (const sw of spec.swatches) {
         expect(sw.col === 0 && sw.row === 0, `${paletteId} touched skin`).toBe(false);
         expect(sw.col === 2 && sw.row === 0, `${paletteId} touched eyes`).toBe(false);
-      }
-    }
-
-    // Verify all 6 weapons across Common / Magic / Rare / Unique have 3D GLTFs, illustrated portrait PNGs, and passives!
-    const allWeapons = [HERO_STARTER_WEAPON, ...WEAPON_LOOT_POOL];
-    const rarities = new Set(allWeapons.map((w) => w.rarity));
-    expect(rarities.has('common')).toBe(true);
-    expect(rarities.has('magic')).toBe(true);
-    expect(rarities.has('rare')).toBe(true);
-    expect(rarities.has('unique')).toBe(true);
-
-    for (const w of allWeapons) {
-      expect(w.passiveName.length).toBeGreaterThan(2);
-      expect(w.passiveDesc.length).toBeGreaterThan(6);
-      const relPortrait = w.iconUrl.replace(/^\/assets\/arpg\//, '');
-      expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, relPortrait)), `Missing weapon portrait: ${w.iconUrl}`).toBe(true);
-      expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'weapons', `${w.rightAsset}.gltf`))).toBe(true);
-      if (w.leftAsset) {
-        expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'weapons', `${w.leftAsset}.gltf`))).toBe(true);
       }
     }
 
