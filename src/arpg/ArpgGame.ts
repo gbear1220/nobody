@@ -184,7 +184,8 @@ export class ArpgGame {
   private mode: 'loading' | 'title' | 'play' | 'modal' | 'dead' | 'victory' = 'loading';
   private elapsed = 0;
 
-  // Permanent Dual-Axe Viking Skeleton Warrior (ZERO item swaps — 100% Whirlwind Evolution!)
+  // Permanent Dual-Axe Viking Skeleton Warrior (auto-scaling HP, Defense, Move Speed with Level!)
+  private heroName = 'Nobody';
   private heroActor: SpawnedActor | null = null;
   private heroX = 0;
   private heroZ = 0;
@@ -284,11 +285,10 @@ export class ArpgGame {
   private titleEl!: HTMLElement;
   private hudEl!: HTMLElement;
   private roomTitleEl!: HTMLElement;
-  private tierBadgeEl!: HTMLElement;
-  private goldEl!: HTMLElement;
-  private partyCountEl!: HTMLElement;
+  private heroCardBtn!: HTMLButtonElement;
+  private heroNameEl!: HTMLElement;
+  private heroLevelEl!: HTMLElement;
   private xpFillEl!: HTMLElement;
-  private duoStripEl!: HTMLElement;
   private targetPlateEl!: HTMLElement;
   private targetNameEl!: HTMLElement;
   private targetRoleEl!: HTMLElement;
@@ -300,7 +300,6 @@ export class ArpgGame {
   private hpNumEl!: HTMLElement;
   private hpOrbBtn!: HTMLButtonElement;
   private wwSlotBtn!: HTMLButtonElement;
-  private wwStagePipEl!: HTMLElement;
   private potionBtn!: HTMLButtonElement;
   private potionMaskEl!: HTMLElement;
   private potionCdEl!: HTMLElement;
@@ -505,18 +504,18 @@ export class ArpgGame {
       </section>
 
       <section class="arpg-hud" id="arpg-hud" hidden>
-        <div class="hud-tl soul-panel">
-          <div class="room-head">
-            <div class="room-title" id="arpg-room-title">지하묘역 초입</div>
-            <span class="hero-tier-badge" id="arpg-tier-badge">Lv.1 · 0단계</span>
+        <button type="button" class="hud-tl soul-panel" id="arpg-hero-card" aria-label="캐릭터 상태 확인">
+          <div class="hero-portrait-frame">
+            <img src="/assets/arpg/ui/hero-portrait.png" alt="Nobody" />
           </div>
-          <div class="status-row">
-            <span>금화 <b id="arpg-gold">0</b></span>
-            <span>원정대 <b id="arpg-parties">0/5</b></span>
+          <div class="hero-id-col">
+            <div class="hero-name-row">
+              <span class="hero-name" id="arpg-hero-name">${this.heroName}</span>
+              <span class="hero-level" id="arpg-hero-level">Lv. 1</span>
+            </div>
+            <div class="status-xp" title="경험치"><div class="status-xp-fill" id="arpg-xp-fill"></div></div>
           </div>
-          <div class="status-xp" title="경험치"><div class="status-xp-fill" id="arpg-xp-fill"></div></div>
-          <div class="duo-strip" id="arpg-duo-strip"></div>
-        </div>
+        </button>
 
         <div class="target-plate soul-panel" id="arpg-target-plate" hidden>
           <div class="target-head">
@@ -530,6 +529,7 @@ export class ArpgGame {
         </div>
 
         <div class="hud-tr">
+          <div class="minimap-room soul-panel" id="arpg-room-title">지하묘역 초입</div>
           <div class="minimap-compass">
             <canvas class="minimap" id="arpg-minimap" width="104" height="104" aria-label="던전 지도"></canvas>
             <span class="compass-pip cp-t"></span>
@@ -563,7 +563,6 @@ export class ArpgGame {
             <button type="button" class="skill-slot primary-slot" id="arpg-slot-ww" aria-label="쌍도끼 휠윈드 상세">
               <img class="slot-art" src="/assets/arpg/ui/icon-q.png" alt="쌍도끼 휠윈드" />
               <span class="slot-key">RMB</span>
-              <span class="slot-stage-pip" id="arpg-ww-stage">0단</span>
             </button>
 
             <div class="dock-sep"></div>
@@ -597,11 +596,10 @@ export class ArpgGame {
     this.titleEl = this.uiEl.querySelector('#arpg-title')!;
     this.hudEl = this.uiEl.querySelector('#arpg-hud')!;
     this.roomTitleEl = this.uiEl.querySelector('#arpg-room-title')!;
-    this.tierBadgeEl = this.uiEl.querySelector('#arpg-tier-badge')!;
-    this.goldEl = this.uiEl.querySelector('#arpg-gold')!;
-    this.partyCountEl = this.uiEl.querySelector('#arpg-parties')!;
+    this.heroCardBtn = this.uiEl.querySelector('#arpg-hero-card')!;
+    this.heroNameEl = this.uiEl.querySelector('#arpg-hero-name')!;
+    this.heroLevelEl = this.uiEl.querySelector('#arpg-hero-level')!;
     this.xpFillEl = this.uiEl.querySelector('#arpg-xp-fill')!;
-    this.duoStripEl = this.uiEl.querySelector('#arpg-duo-strip')!;
     this.targetPlateEl = this.uiEl.querySelector('#arpg-target-plate')!;
     this.targetNameEl = this.uiEl.querySelector('#arpg-target-name')!;
     this.targetRoleEl = this.uiEl.querySelector('#arpg-target-role')!;
@@ -613,7 +611,6 @@ export class ArpgGame {
     this.hpNumEl = this.uiEl.querySelector('#arpg-hp-num')!;
     this.hpOrbBtn = this.uiEl.querySelector('#arpg-hp-orb')!;
     this.wwSlotBtn = this.uiEl.querySelector('#arpg-slot-ww')!;
-    this.wwStagePipEl = this.uiEl.querySelector('#arpg-ww-stage')!;
     this.potionBtn = this.uiEl.querySelector('#arpg-slot-d')!;
     this.potionMaskEl = this.uiEl.querySelector('#arpg-d-mask')!;
     this.potionCdEl = this.uiEl.querySelector('#arpg-d-cd')!;
@@ -625,6 +622,12 @@ export class ArpgGame {
     this.bannerEl = this.uiEl.querySelector('#arpg-banner')!;
     this.modalEl = this.uiEl.querySelector('#arpg-modal')!;
     this.muteBtnEl = this.uiEl.querySelector('#arpg-mute-btn')!;
+
+    this.heroCardBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio.playUiClick();
+      this.toggleInspectPopup('hp', this.hpOrbBtn);
+    });
 
     this.hpOrbBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -650,7 +653,6 @@ export class ArpgGame {
     this.wwSlotBtn.addEventListener('pointercancel', stopWw);
     this.wwSlotBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (e.detail === 0) return;
       this.audio.playUiClick();
       this.toggleInspectPopup('ww', this.wwSlotBtn);
     });
@@ -1057,6 +1059,19 @@ export class ArpgGame {
     );
   }
 
+  // Balanced Auto-Scaling Stats by Level (HP, Armor Defense, Move Speed, Base Attack Power)
+  private getAutoMaxHp(): number {
+    return HERO_BASE_STATS.maxHp + (this.heroLevel - 1) * 28;
+  }
+
+  private getAutoDefense(): number {
+    return Math.min(0.32, (this.heroLevel - 1) * 0.035);
+  }
+
+  private getAutoMoveSpeed(): number {
+    return Math.min(6.1, HERO_BASE_STATS.moveSpeed + (this.heroLevel - 1) * 0.16);
+  }
+
   private getBaseDamage(): number {
     return HERO_DUAL_AXE_LOADOUT.baseDamage * (1 + (this.heroLevel - 1) * 0.1);
   }
@@ -1188,19 +1203,13 @@ export class ArpgGame {
         const curRank = this.getEssenceRank(def.id);
         const nextRank = curRank + 1;
         const stars = '★'.repeat(nextRank);
-        const rankBadge = curRank > 0 ? `강화 ${'★'.repeat(curRank)}→${stars}` : `신규 각인 · ${def.shortTag}`;
-        const synergy = DUO_RESONANCES.find(
-          (d) =>
-            (d.pair[0] === def.id && this.getEssenceRank(d.pair[1]) > 0) ||
-            (d.pair[1] === def.id && this.getEssenceRank(d.pair[0]) > 0),
-        );
+        const rankBadge = curRank > 0 ? `강화 ${'★'.repeat(curRank)}→${stars}` : `신규 효과 · ${def.shortTag}`;
         return `
           <button type="button" class="draft-card" data-draft-idx="${idx}" style="--card-col:${def.accentHex}">
             <img src="${def.iconUrl}" alt="${def.name}" />
             <span class="draft-tag">[${idx + 1}] ${rankBadge}</span>
             <strong>${def.name}</strong>
             <span class="draft-desc">${def.rankDesc[nextRank - 1]}</span>
-            ${synergy ? `<span class="draft-synergy">공명 시너지: ${synergy.name}</span>` : ''}
           </button>
         `;
       })
@@ -1227,9 +1236,6 @@ export class ArpgGame {
 
   private applyEssenceChoice(id: EssenceId): void {
     const def = ESSENCE_POOL[id];
-    const prevStage = getWhirlwindStage(this.getEvolutionPower()).stage;
-    const prevDuos = new Set(this.getActiveDuos().map((d) => d.id));
-
     const existing = this.essenceSockets.find((s) => s.id === id);
     if (existing) {
       existing.rank = Math.min(def.maxRank, existing.rank + 1);
@@ -1247,18 +1253,7 @@ export class ArpgGame {
     this.audio.playEssenceChime(true);
     const accentNum = parseInt(def.accentHex.replace('#', ''), 16);
     this.vfx.emitNova(this.heroX, this.heroZ, 2.8, accentNum, 0xffffff);
-    this.spawnLabel(`진화 각인: ${def.name}!`, this.heroX, 2.55, this.heroZ, def.accentHex, 1.24);
-
-    const newStage = getWhirlwindStage(this.getEvolutionPower());
-    const newDuos = this.getActiveDuos().filter((d) => !prevDuos.has(d.id));
-    if (newDuos.length > 0) {
-      const duo = newDuos[0];
-      this.audio.playColossusActivate();
-      this.showBanner(`DNA 공명 각성 · ${duo.name}!`, duo.desc);
-    } else if (newStage.stage > prevStage) {
-      this.audio.playColossusActivate();
-      this.showBanner(`휠윈드 ${newStage.stage}단계 진화 · ${newStage.name}`, newStage.subtitle);
-    }
+    this.spawnLabel(`${def.name} 강화!`, this.heroX, 2.55, this.heroZ, def.accentHex, 1.24);
   }
 
   private renderEssenceRack(): void {
@@ -1288,14 +1283,6 @@ export class ArpgGame {
         this.toggleInspectPopup(`ess:${idx}`, btn);
       });
     });
-
-    const duos = this.getActiveDuos();
-    this.duoStripEl.innerHTML = duos
-      .map(
-        (d) =>
-          `<span class="duo-chip" style="--duo-col:${d.accentHex}" title="${d.desc}">✦ ${d.name}</span>`,
-      )
-      .join('');
   }
 
   private toggleInspectPopup(key: Exclude<InspectKey, null>, anchorEl: HTMLElement): void {
@@ -1357,34 +1344,26 @@ export class ArpgGame {
               })
               .join('');
 
-      const duoRows =
-        stats.activeDuos.length > 0
-          ? `<div class="pop-section-title">활성 DNA 공명 시너지</div><div class="pop-essence-list">${stats.activeDuos
-              .map((d) => `<div class="pop-essence-row"><b style="color:${d.accentHex}">✦ ${d.name}</b><span>${d.desc}</span></div>`)
-              .join('')}</div>`
-          : '';
-
       bodyHtml = `
         <div class="pop-head">
           <img class="pop-icon" src="/assets/arpg/ui/icon-q.png" alt="쌍도끼 휠윈드" />
           <div class="pop-title-col">
-            <div class="pop-kicker">주력기 · ${st.stage}단계 진화 · RMB / Q 유지</div>
-            <div class="pop-title">${st.name}</div>
+            <div class="pop-kicker">주력 스킬 · 우클릭 / Q 유지</div>
+            <div class="pop-title">쌍도끼 휠윈드</div>
             <div class="pop-sub">${st.subtitle}</div>
           </div>
           <button type="button" class="pop-close" id="arpg-pop-close" aria-label="닫기">×</button>
         </div>
         <div class="pop-stats">
-          <div class="pop-stat-box"><span class="pop-stat-label">틱당 피해 (치명 시)</span><span class="pop-stat-val">${tickDmg} (${Math.round(tickDmg * stats.critDmgMult)})</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">타격당 피해 (치명 시)</span><span class="pop-stat-val">${tickDmg} (${Math.round(tickDmg * stats.critDmgMult)})</span></div>
           <div class="pop-stat-box"><span class="pop-stat-label">초당 타격 / 예상 DPS</span><span class="pop-stat-val">${hitsPerSec.toFixed(1)}회 · ${estDps}</span></div>
           <div class="pop-stat-box"><span class="pop-stat-label">회전 반경 / 회전 속도</span><span class="pop-stat-val">${stats.radius.toFixed(2)}m · ${rpmPct}%</span></div>
           <div class="pop-stat-box"><span class="pop-stat-label">치명타 확률 / 배율</span><span class="pop-stat-val">${critChancePct}% · ×${stats.critDmgMult.toFixed(2)}</span></div>
           <div class="pop-stat-box"><span class="pop-stat-label">회전 중 이동속도</span><span class="pop-stat-val">${movePct}%</span></div>
           <div class="pop-stat-box"><span class="pop-stat-label">피해 감소 / 적중 흡혈</span><span class="pop-stat-val">${drPct}% · +${stats.leechPerHit.toFixed(1)} HP</span></div>
         </div>
-        <div class="pop-section-title">적용 중인 부가 정수 (${this.essenceSockets.length}/6)</div>
+        <div class="pop-section-title">적용 중인 부가 효과 (${this.essenceSockets.length}/6)</div>
         <div class="pop-essence-list">${essRows}</div>
-        ${duoRows}
       `;
     } else if (this.activeInspect === 'd') {
       accent = '#e34852';
@@ -1427,21 +1406,25 @@ export class ArpgGame {
       `;
     } else if (this.activeInspect === 'hp') {
       accent = '#d83842';
+      const baseDef = this.getAutoDefense();
+      const baseDefPct = Math.round(baseDef * 100);
+      const totalDrPct = Math.max(baseDefPct, Math.round((1 - (1 - baseDef) * (1 - stats.damageReduction)) * 100));
+      const defDisplay = stats.damageReduction > 0 ? `${baseDefPct}% (회전 시 ${totalDrPct}%)` : `${baseDefPct}%`;
       bodyHtml = `
         <div class="pop-head">
-          <img class="pop-icon" src="/assets/arpg/ui/bone-dragon-orb.png" alt="본드래곤 혈구" />
+          <img class="pop-icon" src="/assets/arpg/ui/hero-portrait.png" alt="${this.heroName}" />
           <div class="pop-title-col">
-            <div class="pop-kicker">무명 쌍도끼 해골 · Lv.${this.heroLevel}</div>
-            <div class="pop-title">생명력 및 생존 능력</div>
-            <div class="pop-sub">본드래곤의 수호 혈구</div>
+            <div class="pop-kicker">Lv. ${this.heroLevel} · 레벨업 시 자동 성장</div>
+            <div class="pop-title">${this.heroName}</div>
+            <div class="pop-sub">체력 · 방어력 · 이동속도 자동 상승</div>
           </div>
           <button type="button" class="pop-close" id="arpg-pop-close" aria-label="닫기">×</button>
         </div>
         <div class="pop-stats">
-          <div class="pop-stat-box"><span class="pop-stat-label">현재 / 최대 HP</span><span class="pop-stat-val">${Math.ceil(this.heroHp)} / ${this.heroMaxHp}</span></div>
-          <div class="pop-stat-box"><span class="pop-stat-label">회전 중 피해감소</span><span class="pop-stat-val">${Math.round(stats.damageReduction * 100)}%</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">현재 / 최대 체력</span><span class="pop-stat-val">${Math.ceil(this.heroHp)} / ${this.heroMaxHp}</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">방어력 (피해 경감)</span><span class="pop-stat-val">${defDisplay}</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">이동 속도</span><span class="pop-stat-val">${this.getAutoMoveSpeed().toFixed(2)} m/s</span></div>
           <div class="pop-stat-box"><span class="pop-stat-label">투사체 회피 확률</span><span class="pop-stat-val">${Math.round(stats.projDodge * 100)}%</span></div>
-          <div class="pop-stat-box"><span class="pop-stat-label">기본 이동 속도</span><span class="pop-stat-val">${HERO_BASE_STATS.moveSpeed.toFixed(1)} m/s</span></div>
         </div>
       `;
     } else if (this.activeInspect.startsWith('ess:')) {
@@ -1455,19 +1438,12 @@ export class ArpgGame {
           sock.rank < def.maxRank
             ? `<div class="pop-rank-next">다음 강화 (★${sock.rank + 1}): ${def.rankDesc[sock.rank]}</div>`
             : `<div class="pop-rank-next" style="color:var(--gold-hi)">✦ 최대 등급(★★★) 달성</div>`;
-        const duo = DUO_RESONANCES.find((d) => d.pair[0] === def.id || d.pair[1] === def.id);
-        const duoPartnerId = duo ? (duo.pair[0] === def.id ? duo.pair[1] : duo.pair[0]) : null;
-        const duoActive = duo ? this.hasDuo(duo.id) : false;
-        const duoBlock = duo && duoPartnerId
-          ? `<div class="pop-section-title">연계 공명 시너지 · ${duo.name} ${duoActive ? '(활성!)' : '(미활성)'}</div>
-             <div class="pop-desc" style="margin-top:4px">${ESSENCE_POOL[duoPartnerId].name}와 함께 각인 시: <b style="color:${duo.accentHex}">${duo.desc}</b></div>`
-          : '';
 
         bodyHtml = `
           <div class="pop-head">
             <img class="pop-icon" src="${def.iconUrl}" alt="${def.name}" />
             <div class="pop-title-col">
-              <div class="pop-kicker">소켓 #${idx + 1} · ${fam.label} · ${'★'.repeat(sock.rank)}</div>
+              <div class="pop-kicker">슬롯 #${idx + 1} · ${fam.label} · ${'★'.repeat(sock.rank)}</div>
               <div class="pop-title">${def.name}</div>
               <div class="pop-sub">${def.shortTag}</div>
             </div>
@@ -1475,10 +1451,9 @@ export class ArpgGame {
           </div>
           <div class="pop-desc">${def.desc}</div>
           <div class="pop-rank-row">
-            <div><b>현재 적용 (★${sock.rank}):</b> ${def.rankDesc[sock.rank - 1]}</div>
+            <div><b>현재 효과 (★${sock.rank}):</b> ${def.rankDesc[sock.rank - 1]}</div>
             ${nextDesc}
           </div>
-          ${duoBlock}
         `;
       } else {
         accent = '#9c9589';
@@ -1517,9 +1492,8 @@ export class ArpgGame {
   }
 
   private refreshTierBadge(): void {
-    const st = getWhirlwindStage(this.getEvolutionPower());
-    this.tierBadgeEl.textContent = `Lv.${this.heroLevel} · ${st.stage}단계`;
-    this.wwStagePipEl.textContent = `${st.stage}단`;
+    this.heroNameEl.textContent = this.heroName;
+    this.heroLevelEl.textContent = `Lv. ${this.heroLevel}`;
   }
 
   // =========================================================================
@@ -1647,7 +1621,7 @@ export class ArpgGame {
         hitIds: new Set<number>(),
       });
     }
-    this.audio.playSwordSwing(0, false);
+    this.audio.playBladeVolley();
   }
 
   private updateHeroProjectiles(dt: number): void {
@@ -1673,6 +1647,7 @@ export class ArpgGame {
           this.damageEnemy(e, p.damage, { crit: false, knockback: 2.2, stagger: 0.1, color: p.blazing ? 0xff782c : 0xe8e0cc });
           if (p.blazing) {
             this.vfx.emitNova(e.x, e.z, 2.2, 0xff6220, 0xffe494);
+            this.audio.playFlameFlare();
             const splash = Math.round(p.damage * 0.65);
             for (const o of this.enemies) {
               if (!o.dead && o.id !== e.id && Math.hypot(o.x - e.x, o.z - e.z) <= 2.2 + o.archetype.radius) {
@@ -1706,7 +1681,7 @@ export class ArpgGame {
   private damageEnemy(
     e: ActiveEnemy,
     rawDamage: number,
-    opts: { crit?: boolean; finisher?: boolean; knockback: number; stagger: number; color: number; shieldPierce?: number },
+    opts: { crit?: boolean; finisher?: boolean; knockback: number; stagger: number; color: number; shieldPierce?: number; whirlwind?: boolean },
   ): void {
     if (e.dead) return;
     this.alertParty(e.partyId);
@@ -1737,7 +1712,7 @@ export class ArpgGame {
     e.hitstopTimer = opts.finisher || opts.crit ? 0.06 : 0.028;
 
     const armored = e.archetype.model === 'Knight' || Boolean(e.archetype.isBoss);
-    this.audio.playMeleeHit({ crit: opts.crit, armored, finisher: opts.finisher, blocked });
+    this.audio.playMeleeHit({ crit: opts.crit, armored, finisher: opts.finisher, blocked, whirlwind: opts.whirlwind });
     this.vfx.emitHitImpact(
       e.x,
       1.05 * e.archetype.scale,
@@ -1798,16 +1773,16 @@ export class ArpgGame {
       this.addCameraPunch(0, 0, 0.78);
     }
 
-    // Level-Up check (raises HP + base Whirlwind power cleanly!)
+    // Balanced Auto-Scaling Level-Up (HP, Defense, Move Speed & Base Power rise automatically!)
     while (this.heroXp >= this.nextLevelXp) {
       this.heroXp -= this.nextLevelXp;
       this.heroLevel++;
       this.nextLevelXp = Math.round(this.nextLevelXp * 1.42 + 45);
-      this.heroMaxHp += 24;
-      this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 45);
+      this.heroMaxHp = this.getAutoMaxHp();
+      this.heroHp = Math.min(this.heroMaxHp, this.heroHp + Math.round(this.heroMaxHp * 0.35));
       this.refreshTierBadge();
       this.vfx.emitNova(this.heroX, this.heroZ, 2.8, 0xf2c744, 0xffffff);
-      this.spawnLabel(`LEVEL ${this.heroLevel}!`, this.heroX, 2.7, this.heroZ, '#f7d983', 1.3);
+      this.spawnLabel(`Lv.${this.heroLevel} 달성!`, this.heroX, 2.7, this.heroZ, '#f7d983', 1.3);
     }
 
     // Party wipeout check
@@ -1988,7 +1963,7 @@ export class ArpgGame {
 
   private updateHeroLogic(dt: number): void {
     if (!this.heroActor) return;
-    const moveSpeed = HERO_BASE_STATS.moveSpeed;
+    const moveSpeed = this.getAutoMoveSpeed();
 
     // 1. Active F Combat Roll (True 360° Forward Somersault!)
     if (this.rollState.active) {
@@ -2136,7 +2111,7 @@ export class ArpgGame {
           }
           if (shattered) {
             this.vfx.emitNova(this.heroX, this.heroZ, blastR, 0x82ebff, 0xffffff);
-            this.audio.playChargeSlam();
+            this.audio.playFrostShatter();
           }
         }
       }
@@ -2180,8 +2155,8 @@ export class ArpgGame {
         const isShockwaveTick = rCrush > 0 && this.whirlwindTickCount % (7 - rCrush) === 0;
         if (isShockwaveTick) {
           this.vfx.emitNova(this.heroX, this.heroZ, stats.radius * 1.32, 0xe85848, 0xffd2a0);
-          this.audio.playChargeSlam();
-          this.addCameraPunch(0, 0, 0.3);
+          this.audio.playShockwavePulse();
+          this.addCameraPunch(0, 0, 0.24);
         }
 
         const hitRadius = isShockwaveTick ? stats.radius * 1.32 : stats.radius;
@@ -2212,6 +2187,7 @@ export class ArpgGame {
             stagger: isShockwaveTick ? 0.32 : 0.08,
             color: trailCol,
             shieldPierce: stats.shieldPierce,
+            whirlwind: true,
           });
 
           if (!e.dead && !e.archetype.isBoss && stats.executeThreshold > 0 && e.hp / e.maxHp <= stats.executeThreshold) {
@@ -2659,8 +2635,9 @@ export class ArpgGame {
     if (this.hurtGrace > 0 || this.mode !== 'play') return;
 
     const wwStats = this.isChannelingWhirlwind ? this.getWhirlwindStats() : null;
-    const dr = wwStats ? 1 - wwStats.damageReduction : 1.0;
-    const dmg = Math.max(1, Math.round(rawAmount * dr));
+    const baseDefMult = 1 - this.getAutoDefense();
+    const wwDrMult = wwStats ? 1 - wwStats.damageReduction : 1.0;
+    const dmg = Math.max(1, Math.round(rawAmount * baseDefMult * wwDrMult));
     this.heroHp = Math.max(0, this.heroHp - dmg);
     this.hurtGrace = 0.52;
     this.heroActor?.triggerHitFlash(0.11, 0.18);
@@ -2955,9 +2932,6 @@ export class ArpgGame {
     const hpPct = Math.max(0, Math.min(100, (this.heroHp / Math.max(1, this.heroMaxHp)) * 100));
     this.hpFillEl.style.height = `${hpPct}%`;
     this.hpNumEl.textContent = `${Math.ceil(this.heroHp)}`;
-
-    this.goldEl.textContent = `${this.heroGold}`;
-    this.partyCountEl.textContent = `${this.defeatedParties.size}/${this.world.map.parties.length}`;
     this.xpFillEl.style.width = `${Math.min(100, (this.heroXp / Math.max(1, this.nextLevelXp)) * 100)}%`;
 
     this.wwSlotBtn.classList.toggle('active-ch', this.isChannelingWhirlwind);

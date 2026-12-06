@@ -78,6 +78,7 @@ export class ArpgAudio {
   private wwLfo: OscillatorNode | null = null;
   private wwLfoDepth: GainNode | null = null;
   private wwActive = false;
+  private whiteNoiseBuf: AudioBuffer | null = null;
 
   public ensureUnlocked(): void {
     if (!this.ctx) {
@@ -224,50 +225,67 @@ export class ArpgAudio {
     }
   }
 
-  public playMeleeHit(opts: { crit?: boolean; armored?: boolean; finisher?: boolean; blocked?: boolean } = {}): void {
+  public playMeleeHit(opts: { crit?: boolean; armored?: boolean; finisher?: boolean; blocked?: boolean; whirlwind?: boolean } = {}): void {
     this.ensureUnlocked();
     const now = performance.now();
-    if (now - this.lastHitTs < 24) return;
+    const minGap = opts.whirlwind ? 92 : 28;
+    if (now - this.lastHitTs < minGap) return;
     this.lastHitTs = now;
 
     if (opts.blocked) {
-      this.playSample('armor_clang', { volume: 0.72, rate: 1.08, jitter: 0.08 });
-      this.playSubThump(130, 58, 0.09, 0.25);
+      this.playSample('armor_clang', { volume: opts.whirlwind ? 0.34 : 0.65, rate: 1.08, jitter: 0.08 });
       return;
     }
 
-    // Layer 1: Real meaty chop/slice transient
-    const sliceKey: SfxKey = opts.finisher || opts.crit ? 'hit_chop' : Math.random() < 0.5 ? 'hit_slice1' : 'hit_slice2';
-    this.playSample(sliceKey, { volume: opts.crit || opts.finisher ? 0.85 : 0.68, rate: opts.finisher ? 0.86 : 1.0, jitter: 0.1 });
+    if (opts.whirlwind) {
+      // Crisp, clean wind-blade flesh slice during Whirlwind (ZERO clunky percussive knocking!)
+      const sliceKey: SfxKey = Math.random() < 0.5 ? 'hit_slice1' : 'hit_slice2';
+      this.playSample(sliceKey, { volume: opts.crit ? 0.48 : 0.34, rate: opts.crit ? 1.12 : 1.04, jitter: 0.1 });
+      if (opts.crit) {
+        this.playSubThump(105, 42, 0.08, 0.22);
+      }
+      return;
+    }
 
-    // Layer 2: Armor clang / chainmail crunch
+    const sliceKey: SfxKey = opts.finisher || opts.crit ? 'hit_chop' : Math.random() < 0.5 ? 'hit_slice1' : 'hit_slice2';
+    this.playSample(sliceKey, { volume: opts.crit || opts.finisher ? 0.8 : 0.64, rate: opts.finisher ? 0.86 : 1.0, jitter: 0.1 });
     if (opts.armored || opts.crit) {
       this.playSample(opts.crit ? 'armor_clang' : 'armor_hit', {
-        volume: opts.crit ? 0.55 : 0.48,
+        volume: opts.crit ? 0.45 : 0.38,
         rate: opts.crit ? 1.15 : 0.96,
         jitter: 0.09,
       });
     }
-
-    // Layer 3: Visceral sub-bass chest thump!
     this.playSubThump(
       opts.finisher || opts.crit ? 115 : 92,
       opts.finisher || opts.crit ? 34 : 42,
-      opts.finisher || opts.crit ? 0.16 : 0.1,
-      opts.finisher || opts.crit ? 0.48 : 0.3,
+      opts.finisher || opts.crit ? 0.15 : 0.09,
+      opts.finisher || opts.crit ? 0.42 : 0.26,
     );
+  }
+
+  private getWhiteNoiseBuffer(): AudioBuffer | null {
+    if (!this.ctx) return null;
+    if (this.whiteNoiseBuf) return this.whiteNoiseBuf;
+    const len = Math.floor(this.ctx.sampleRate * 1.2);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this.whiteNoiseBuf = buf;
+    return buf;
   }
 
   private ensureWhirlwindGraph(): void {
     if (this.wwInitialized || !this.ctx || !this.dryBus) return;
     const ctx = this.ctx;
 
-    // Seamless 2.0s pink-ish wind noise buffer
+    // Seamless 2.0s peak-normalized stereo pink-wind noise buffer (audible & lush!)
     const len = Math.floor(ctx.sampleRate * 2.0);
     const buf = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
       const data = buf.getChannelData(ch);
       let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      let peak = 0.001;
       for (let i = 0; i < len; i++) {
         const w = Math.random() * 2 - 1;
         b0 = 0.99886 * b0 + w * 0.0555179;
@@ -276,10 +294,14 @@ export class ArpgAudio {
         b3 = 0.86650 * b3 + w * 0.3104856;
         b4 = 0.55000 * b4 + w * 0.5329522;
         b5 = -0.7616 * b5 - w * 0.0168980;
-        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.045;
+        const v = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+        data[i] = v;
+        if (Math.abs(v) > peak) peak = Math.abs(v);
         b6 = w * 0.115926;
       }
-      // Crossfade last 1024 samples with start so loop seam is 100% inaudible
+      // Peak-normalize to 0.85 so bandpass wind vortex is clearly audible!
+      const norm = 0.85 / peak;
+      for (let i = 0; i < len; i++) data[i] *= norm;
       const fade = 1024;
       for (let i = 0; i < fade; i++) {
         const t = i / fade;
@@ -291,39 +313,39 @@ export class ArpgAudio {
     noise.buffer = buf;
     noise.loop = true;
 
-    // Layer 1: Primary air-cleaving bandpass whoosh swept by rotation-synced LFO
+    // Layer 1: Primary sweeping wind-vortex body ("휘이이이-휘이이이!")
     const whooshFilter = ctx.createBiquadFilter();
     whooshFilter.type = 'bandpass';
-    whooshFilter.frequency.value = 540;
-    whooshFilter.Q.value = 2.3;
+    whooshFilter.frequency.value = 580;
+    whooshFilter.Q.value = 1.6;
 
     const whooshGain = ctx.createGain();
-    whooshGain.gain.value = 0.72;
+    whooshGain.gain.value = 0.95;
 
-    // Layer 2: Crisp high-air steel blade cutting edge
+    // Layer 2: High air-slicing steel blade shimmer
     const edgeFilter = ctx.createBiquadFilter();
     edgeFilter.type = 'bandpass';
-    edgeFilter.frequency.value = 1850;
-    edgeFilter.Q.value = 3.2;
+    edgeFilter.frequency.value = 1900;
+    edgeFilter.Q.value = 2.4;
 
     const edgeGain = ctx.createGain();
-    edgeGain.gain.value = 0.24;
+    edgeGain.gain.value = 0.36;
 
-    // Layer 3: Progressive tornado wind rumble (quiet at Stage 0, builds as Whirlwind evolves!)
+    // Layer 3: Warm low cyclone air pressure
     const rumbleFilter = ctx.createBiquadFilter();
     rumbleFilter.type = 'lowpass';
-    rumbleFilter.frequency.value = 165;
+    rumbleFilter.frequency.value = 210;
 
     const rumbleGain = ctx.createGain();
-    rumbleGain.gain.value = 0.06;
+    rumbleGain.gain.value = 0.24;
 
-    // Rotation LFO driving smooth WHOOSH-WHOOSH-WHOOSH frequency sweep (ZERO clicking!)
+    // Rotation LFO driving unmistakable rhythmic spinning vortex whoosh!
     const lfo = ctx.createOscillator();
     lfo.type = 'sine';
-    lfo.frequency.value = 3.8;
+    lfo.frequency.value = 4.2;
 
     const lfoDepth = ctx.createGain();
-    lfoDepth.gain.value = 250;
+    lfoDepth.gain.value = 340;
 
     lfo.connect(lfoDepth);
     lfoDepth.connect(whooshFilter.frequency);
@@ -359,7 +381,7 @@ export class ArpgAudio {
     this.wwInitialized = true;
   }
 
-  /** Smooth continuous wind-cleaving dual-axe Whirlwind sound (no percussive clicking!) */
+  /** Loud, smooth, continuous spinning wind-vortex audio (clearly audible from Stage 0!) */
   public updateWhirlwindAudio(active: boolean, spinRateMult: number, evolutionPower: number): void {
     if (active) {
       this.ensureUnlocked();
@@ -371,18 +393,141 @@ export class ArpgAudio {
     const now = this.ctx.currentTime;
     if (active && !this.muted) {
       const powerNorm = Math.min(1, evolutionPower / 8);
-      const targetVol = 0.36 + powerNorm * 0.16;
-      this.wwMasterGain.gain.setTargetAtTime(targetVol, now, 0.045);
-      this.wwLfo.frequency.setTargetAtTime(3.8 * Math.min(2.0, spinRateMult), now, 0.08);
-      this.wwLfoDepth.gain.setTargetAtTime(240 + powerNorm * 140, now, 0.08);
-      this.wwWhooshFilter.frequency.setTargetAtTime(520 * Math.sqrt(spinRateMult) + powerNorm * 120, now, 0.08);
-      this.wwEdgeFilter.frequency.setTargetAtTime(1780 * Math.sqrt(spinRateMult), now, 0.08);
-      this.wwRumbleGain.gain.setTargetAtTime(0.06 + powerNorm * 0.28, now, 0.12);
+      const targetVol = 0.62 + powerNorm * 0.22;
+      this.wwMasterGain.gain.setTargetAtTime(targetVol, now, 0.04);
+      this.wwLfo.frequency.setTargetAtTime(4.2 * Math.min(2.1, spinRateMult), now, 0.07);
+      this.wwLfoDepth.gain.setTargetAtTime(340 + powerNorm * 160, now, 0.07);
+      this.wwWhooshFilter.frequency.setTargetAtTime(560 * Math.sqrt(spinRateMult) + powerNorm * 120, now, 0.07);
+      this.wwEdgeFilter.frequency.setTargetAtTime(1850 * Math.sqrt(spinRateMult), now, 0.07);
+      this.wwRumbleGain.gain.setTargetAtTime(0.24 + powerNorm * 0.34, now, 0.1);
       this.wwActive = true;
     } else if (this.wwActive || !active) {
       this.wwMasterGain.gain.setTargetAtTime(0.0001, now, 0.09);
       this.wwActive = false;
     }
+  }
+
+  /** Thematic SFX #1 ('crush_shockwave'): Deep resonant air-pressure shockwave pulse (NO metallic clunk!) */
+  public playShockwavePulse(): void {
+    if (this.muted || !this.ctx || !this.dryBus) return;
+    const t = this.ctx.currentTime;
+    this.playSubThump(128, 34, 0.24, 0.44);
+    const nb = this.getWhiteNoiseBuffer();
+    if (!nb) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = nb;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(460, t);
+    f.frequency.exponentialRampToValueAtTime(140, t + 0.22);
+    f.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.32, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.dryBus);
+    src.start(t);
+    src.stop(t + 0.26);
+  }
+
+  /** Thematic SFX #2 ('thunder_arc'): Authentic electric crackle & lightning zap! */
+  public playLightningCrack(): void {
+    if (this.muted || !this.ctx || !this.dryBus) return;
+    const t = this.ctx.currentTime;
+    const nb = this.getWhiteNoiseBuffer();
+    if (nb) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = nb;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(3400, t);
+      hp.frequency.exponentialRampToValueAtTime(1200, t + 0.13);
+      hp.Q.value = 1.8;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.26, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(this.dryBus);
+      src.start(t);
+      src.stop(t + 0.15);
+    }
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1450 + Math.random() * 450, t);
+    osc.frequency.exponentialRampToValueAtTime(320, t + 0.09);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.09, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.095);
+    osc.connect(og);
+    og.connect(this.dryBus);
+    osc.start(t);
+    osc.stop(t + 0.1);
+  }
+
+  /** Thematic SFX #3 ('blade_hail'): Crisp airy whistling blade-throw zip (NO sword clunk!) */
+  public playBladeVolley(): void {
+    if (this.muted || !this.ctx || !this.dryBus) return;
+    const t = this.ctx.currentTime;
+    const nb = this.getWhiteNoiseBuffer();
+    if (!nb) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = nb;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(3200, t);
+    bp.frequency.exponentialRampToValueAtTime(1150, t + 0.11);
+    bp.Q.value = 4.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.24, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.dryBus);
+    src.start(t);
+    src.stop(t + 0.13);
+  }
+
+  /** Thematic SFX #4 ('rime_gale'): Crystalline icy chime + frost shatter! */
+  public playFrostShatter(): void {
+    if (this.muted || !this.ctx || !this.dryBus) return;
+    const t = this.ctx.currentTime;
+    for (const freq of [1760, 2349, 3136]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq * (0.97 + Math.random() * 0.06), t);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.065, t);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.24);
+      osc.connect(g);
+      g.connect(this.dryBus);
+      osc.start(t);
+      osc.stop(t + 0.25);
+    }
+  }
+
+  /** Thematic SFX #5 ('inferno_wake'): Warm flame flare whoosh! */
+  public playFlameFlare(): void {
+    if (this.muted || !this.ctx || !this.dryBus) return;
+    const t = this.ctx.currentTime;
+    const nb = this.getWhiteNoiseBuffer();
+    if (!nb) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = nb;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(260, t);
+    bp.frequency.exponentialRampToValueAtTime(640, t + 0.16);
+    bp.Q.value = 1.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.19);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.dryBus);
+    src.start(t);
+    src.stop(t + 0.2);
   }
 
   public playGravePull(): void {
@@ -409,11 +554,6 @@ export class ArpgAudio {
     this.playSample('colossus_roar', { volume: 0.82, rate: 0.82, jitter: 0.03 });
     this.playSample('spell_cast', { volume: 0.65, rate: 0.72, jitter: 0.04 });
     this.playSubThump(95, 26, 0.45, 0.62);
-  }
-
-  public playLightningCrack(): void {
-    if (this.muted || !this.ctx || !this.dryBus) return;
-    this.playSample('steel_draw', { volume: 0.24, rate: 1.8, jitter: 0.15 });
   }
 
   public playPotionHeal(): void {

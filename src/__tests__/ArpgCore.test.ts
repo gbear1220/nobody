@@ -127,6 +127,7 @@ describe('NOBODY — Pure Dual-Axe Whirlwind Evolution ARPG', () => {
     }
 
     for (const uiFile of [
+      'ui/hero-portrait.png',
       'ui/bone-dragon-orb.png',
       'ui/orb-border.png',
       'ui/slot-border.png',
