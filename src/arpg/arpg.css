@@ -1,10 +1,8 @@
 /* ==========================================================================
-   NOBODY — Hand-Painted Grimdark Gothic ARPG UI
-   Inspired by Queen's Domain, Warhammer Survivors & Diablo 2:
-   - Real hammered dark-iron & weathered obsidian stone surface textures
-   - Hand-painted dark-fantasy skill illustrations (zero generic SVG icons)
-   - Forged iron orb bezels (Health Orb & 45° Isometric Compass Radar)
-   - Unified Desktop (Steam-ready) + Mobile Portrait/Landscape responsive
+   NOBODY — Diablo 1 Atmosphere + Single-Skill Whirlwind Essence Gothic UI
+   - Sculpted gothic 9-slice iron/brass borders on every panel
+   - 100% Pretendard Variable typography
+   - Ultra-focused bottom dock: Blood Orb | LMB · RMB(Whirlwind) · D · F | 6 Essence Sockets | Illustrated Weapon Plaque
    ========================================================================== */
 
 :root {
@@ -38,7 +36,7 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #08090d;
+  background: #040407;
   color: var(--bone);
   font-family: var(--font-kr);
   touch-action: none;
@@ -73,12 +71,13 @@ body,
   display: none !important;
 }
 
+/* Diablo 1 Deep Ink-Black Peripheral Darkness Framing */
 .arpg-vignette {
   position: fixed;
   inset: 0;
   z-index: 3;
   pointer-events: none;
-  background: radial-gradient(ellipse at center, rgba(14, 18, 28, 0) 48%, rgba(8, 11, 18, 0.72) 100%);
+  background: radial-gradient(ellipse at center, rgba(4, 4, 7, 0) 38%, rgba(4, 4, 7, 0.48) 70%, rgba(3, 3, 6, 0.9) 100%);
 }
 
 /* Loading Screen */
@@ -91,23 +90,23 @@ body,
   align-items: center;
   justify-content: center;
   gap: 14px;
-  background: radial-gradient(circle at center, #18161c, #07070a);
+  background: radial-gradient(circle at center, #14131a, #040407);
   pointer-events: auto;
 }
 
 .loading-crest {
   width: 48px;
   height: 48px;
-  border: 2px solid rgba(168, 131, 66, 0.3);
+  border: 2px solid rgba(179, 140, 70, 0.3);
   border-top-color: var(--brass-hi);
   border-radius: 50%;
   animation: spin 0.9s linear infinite;
 }
 
 .loading-text {
-  font-family: var(--font-display);
   font-size: 13px;
-  letter-spacing: 0.24em;
+  font-weight: 700;
+  letter-spacing: 0.22em;
   color: var(--brass-hi);
 }
 
@@ -118,7 +117,7 @@ body,
 }
 
 /* ==========================================================================
-   Title Screen — Grimdark Crest & Hammered-Iron Entry
+   Title Screen
    ========================================================================== */
 .arpg-title {
   position: fixed;
@@ -128,7 +127,7 @@ body,
   justify-content: space-between;
   align-items: center;
   padding: calc(30px + var(--safe-t)) 20px calc(38px + var(--safe-b));
-  background: linear-gradient(180deg, rgba(5, 5, 8, 0.78) 0%, rgba(5, 5, 8, 0.05) 36%, rgba(5, 5, 8, 0.12) 66%, rgba(5, 5, 8, 0.88) 100%);
+  background: linear-gradient(180deg, rgba(4, 4, 7, 0.82) 0%, rgba(4, 4, 7, 0.08) 38%, rgba(4, 4, 7, 0.14) 68%, rgba(4, 4, 7, 0.9) 100%);
 }
 
 .title-top {
@@ -143,27 +142,26 @@ body,
   height: 68px;
   border-radius: 50%;
   border: 2px solid var(--brass);
-  box-shadow: 0 0 24px rgba(0, 0, 0, 0.9), inset 0 0 12px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 0 26px rgba(0, 0, 0, 0.95);
   margin-bottom: 10px;
 }
 
 .title-kicker {
   display: block;
-  font-family: var(--font-display);
   font-size: 11px;
-  letter-spacing: 0.36em;
+  font-weight: 700;
+  letter-spacing: 0.34em;
   color: var(--brass-hi);
   margin-bottom: 4px;
 }
 
 .title-logo {
   margin: 0;
-  font-family: var(--font-display);
   font-size: clamp(44px, 7.5vw, 76px);
-  font-weight: 800;
+  font-weight: 900;
   letter-spacing: 0.22em;
-  color: #f0e5d1;
-  text-shadow: 0 6px 26px rgba(0, 0, 0, 0.95), 0 0 3px rgba(223, 190, 120, 0.5);
+  color: #f2e8d5;
+  text-shadow: 0 6px 28px rgba(0, 0, 0, 0.96), 0 0 3px rgba(232, 201, 130, 0.5);
 }
 
 .title-divider {
@@ -176,8 +174,9 @@ body,
 .title-sub {
   margin-top: 9px;
   font-size: 13px;
-  color: #b7ad9d;
-  letter-spacing: 0.06em;
+  font-weight: 500;
+  color: #bfb5a5;
+  letter-spacing: 0.04em;
 }
 
 .title-bottom {
@@ -192,20 +191,19 @@ body,
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px 16px;
+  gap: 8px 18px;
   font-size: 12px;
-  color: #ccc3b4;
+  color: #d0c7b8;
   background:
-    linear-gradient(180deg, rgba(16, 15, 20, 0.78), rgba(9, 9, 12, 0.92)),
+    linear-gradient(180deg, rgba(16, 15, 20, 0.8), rgba(9, 9, 12, 0.94)),
     url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
   border: 14px solid transparent;
   border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.85));
+  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.88));
   padding: 2px 10px;
 }
 
 .title-key-hint b {
-  font-family: var(--font-display);
   color: var(--brass-hi);
   margin-right: 4px;
 }
@@ -224,13 +222,12 @@ body,
     url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
   border: 14px solid transparent;
   border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.88));
+  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.9));
   transition: transform 0.12s ease, filter 0.14s ease;
 }
 
 .play-cta:hover {
-  filter: brightness(1.18);
-  border-color: var(--brass-hi);
+  filter: brightness(1.16) drop-shadow(0 12px 28px rgba(0, 0, 0, 0.9));
 }
 
 .play-cta:active {
@@ -238,34 +235,48 @@ body,
 }
 
 /* ==========================================================================
-   In-Game HUD — Tactile Hammered Iron & Carved Stone Plates
+   In-Game HUD — Top Plaques, Target Plate & 45° Pitch-Black Minimap
    ========================================================================== */
 .arpg-hud {
   position: fixed;
   inset: 0;
 }
 
-/* Top-Left Sculpted Gothic Iron Status Plaque */
 .hud-tl {
   position: fixed;
   top: calc(12px + var(--safe-t));
   left: calc(14px + var(--safe-l));
   background:
-    linear-gradient(180deg, rgba(20, 19, 24, 0.72), rgba(10, 10, 14, 0.92)),
+    linear-gradient(180deg, rgba(20, 19, 24, 0.76), rgba(10, 10, 14, 0.94)),
     url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
   border: 14px solid transparent;
   border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.86));
+  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.9));
   padding: 2px 8px 4px;
-  min-width: 214px;
+  min-width: 224px;
+}
+
+.room-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .room-title {
   font-size: 13px;
   font-weight: 800;
   color: var(--brass-hi);
-  letter-spacing: 0.05em;
   text-shadow: 0 2px 4px #000;
+}
+
+.hero-tier-badge {
+  font-size: 11px;
+  font-weight: 800;
+  color: #f4ead6;
+  background: rgba(120, 30, 32, 0.65);
+  border: 1px solid rgba(232, 201, 130, 0.55);
+  padding: 1px 6px;
 }
 
 .status-row {
@@ -275,31 +286,45 @@ body,
   margin-top: 4px;
   font-size: 12px;
   color: #ccc2b2;
-  text-shadow: 0 1px 2px #000;
 }
 
 .status-row b {
   color: #f4ead6;
-  font-family: var(--font-display);
 }
 
 .status-xp {
   height: 5px;
   margin-top: 7px;
   background: #060609;
-  border: 1px solid rgba(168, 131, 66, 0.45);
-  box-shadow: inset 0 1px 3px #000;
+  border: 1px solid rgba(179, 140, 70, 0.45);
   overflow: hidden;
 }
 
 .status-xp-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #7e5520, #ecc774);
+  background: linear-gradient(90deg, #865920, #f0cb78);
   transition: width 0.2s ease;
 }
 
-/* Top-Center Diablo Sculpted Gothic Target Plate */
+/* Active Duo Resonance Tags under Top-Left */
+.duo-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.duo-chip {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  background: rgba(14, 14, 22, 0.9);
+  border: 1px solid var(--duo-col, var(--brass-hi));
+  color: var(--duo-col, var(--brass-hi));
+}
+
+/* Top-Center Diablo Target Plate */
 .target-plate {
   position: fixed;
   top: calc(12px + var(--safe-t));
@@ -307,18 +332,17 @@ body,
   transform: translateX(-50%);
   width: min(390px, 58vw);
   background:
-    linear-gradient(180deg, rgba(22, 18, 22, 0.74), rgba(10, 9, 13, 0.94)),
+    linear-gradient(180deg, rgba(22, 18, 22, 0.76), rgba(10, 9, 13, 0.94)),
     url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
   border: 14px solid transparent;
   border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.88));
+  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.9));
   padding: 1px 8px 4px;
   text-align: center;
 }
 
 .target-plate.is-boss {
   width: min(450px, 76vw);
-  border-color: var(--brass-hi);
 }
 
 .target-head {
@@ -331,24 +355,22 @@ body,
 
 .target-name {
   font-size: 14px;
-  font-weight: 900;
+  font-weight: 800;
   color: #f4e8d2;
-  letter-spacing: 0.04em;
   text-shadow: 0 2px 4px #000;
 }
 
 .target-role {
   font-size: 11px;
+  font-weight: 600;
   color: var(--brass-hi);
-  text-shadow: 0 1px 3px #000;
 }
 
 .target-track {
   position: relative;
   height: 11px;
   background: #070609;
-  border: 1px solid rgba(168, 131, 66, 0.55);
-  box-shadow: inset 0 2px 5px #000;
+  border: 1px solid rgba(179, 140, 70, 0.55);
   overflow: hidden;
 }
 
@@ -356,7 +378,6 @@ body,
   height: 100%;
   width: 100%;
   background: linear-gradient(180deg, #df3638 0%, #861015 100%);
-  box-shadow: inset 0 1px 2px rgba(255, 185, 165, 0.4);
   transition: width 0.1s linear;
 }
 
@@ -367,14 +388,14 @@ body,
 .target-hp-num {
   position: absolute;
   inset: 0;
-  font-family: var(--font-display);
-  font-size: 9px;
+  font-size: 9.5px;
+  font-weight: 700;
   line-height: 10px;
   color: rgba(255, 246, 232, 0.95);
   text-shadow: 0 1px 2px #000;
 }
 
-/* Top-Right 45° Isometric Circular Gothic Compass Minimap */
+/* Top-Right 45° Pitch-Black Fog-of-War Compass Minimap */
 .hud-tr {
   position: fixed;
   top: calc(12px + var(--safe-t));
@@ -392,8 +413,8 @@ body,
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: #09080c;
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.85), 0 0 0 2px rgba(168, 131, 66, 0.5);
+  background: #040407;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.92), 0 0 0 2px rgba(179, 140, 70, 0.55);
 }
 
 .minimap {
@@ -417,29 +438,12 @@ body,
   height: 5px;
   background: var(--brass-hi);
   transform: rotate(45deg);
-  box-shadow: 0 0 4px #000;
   pointer-events: none;
 }
-.cp-t {
-  top: -2px;
-  left: 50%;
-  margin-left: -2.5px;
-}
-.cp-b {
-  bottom: -2px;
-  left: 50%;
-  margin-left: -2.5px;
-}
-.cp-l {
-  left: -2px;
-  top: 50%;
-  margin-top: -2.5px;
-}
-.cp-r {
-  right: -2px;
-  top: 50%;
-  margin-top: -2.5px;
-}
+.cp-t { top: -2px; left: 50%; margin-left: -2.5px; }
+.cp-b { bottom: -2px; left: 50%; margin-left: -2.5px; }
+.cp-l { left: -2px; top: 50%; margin-top: -2.5px; }
+.cp-r { right: -2px; top: 50%; margin-top: -2.5px; }
 
 .icon-tools {
   display: flex;
@@ -454,10 +458,9 @@ body,
   display: grid;
   place-items: center;
   background:
-    linear-gradient(180deg, rgba(28, 27, 34, 0.72), rgba(11, 11, 15, 0.9)),
+    linear-gradient(180deg, rgba(28, 27, 34, 0.78), rgba(11, 11, 15, 0.94)),
     url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 1px solid rgba(168, 131, 66, 0.55);
-  box-shadow: inset 0 1px 0 rgba(255, 224, 160, 0.2), 0 4px 12px rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(179, 140, 70, 0.6);
   color: var(--bone);
   padding: 0;
 }
@@ -481,16 +484,17 @@ body,
   transform: translateX(-50%);
   text-align: center;
   padding: 10px 30px;
-  background: linear-gradient(90deg, transparent, rgba(11, 10, 14, 0.92) 20%, rgba(11, 10, 14, 0.92) 80%, transparent);
-  border-top: 1px solid rgba(168, 131, 66, 0.55);
-  border-bottom: 1px solid rgba(168, 131, 66, 0.55);
+  background: linear-gradient(90deg, transparent, rgba(8, 8, 12, 0.92) 20%, rgba(8, 8, 12, 0.92) 80%, transparent);
+  border-top: 1px solid rgba(179, 140, 70, 0.55);
+  border-bottom: 1px solid rgba(179, 140, 70, 0.55);
   pointer-events: none;
 }
 
 .zone-banner strong {
   display: block;
   font-size: clamp(16px, 4.4vw, 20px);
-  letter-spacing: 0.12em;
+  font-weight: 800;
+  letter-spacing: 0.1em;
   color: #f4e6ce;
   text-shadow: 0 2px 8px #000;
   word-break: keep-all;
@@ -505,23 +509,33 @@ body,
   word-break: keep-all;
 }
 
-/* Contextual Diablo 2 Loot Strip */
+/* Contextual Diablo 2 Illustrated Weapon Loot Comparison Card */
 .loot-pill {
   position: fixed;
   left: 50%;
-  bottom: calc(146px + var(--safe-b));
+  bottom: calc(122px + var(--safe-b));
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   padding: 4px 10px;
   background:
-    linear-gradient(180deg, rgba(18, 17, 22, 0.78), rgba(8, 8, 11, 0.96)),
+    linear-gradient(180deg, rgba(18, 17, 22, 0.84), rgba(8, 8, 11, 0.97)),
     url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
   border: 14px solid transparent;
   border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 10px 28px rgba(0, 0, 0, 0.9));
+  filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.94));
   pointer-events: auto;
+  max-width: min(460px, 92vw);
+}
+
+.loot-thumb {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border: 2px solid var(--rar-col, var(--brass));
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.85);
+  object-fit: cover;
 }
 
 .loot-info {
@@ -532,48 +546,50 @@ body,
 
 .loot-rar {
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 800;
   color: var(--rar-col, var(--brass-hi));
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
 }
 
 .loot-info strong {
   font-size: 14px;
+  font-weight: 800;
   color: var(--rar-col, #fff);
-  text-shadow: 0 2px 4px #000;
 }
 
-.loot-info span {
+.loot-stats {
   font-size: 11px;
-  color: #c5bdb0;
+  color: #d6cec0;
 }
 
-.loot-info em {
+.loot-passive {
+  font-size: 11px;
+  color: #e8c982;
+}
+
+.loot-stats em {
   font-style: normal;
   font-weight: 800;
   margin-left: 4px;
 }
-.loot-info em.up {
-  color: #6fe38a;
-}
-.loot-info em.dn {
-  color: #f06565;
-}
+.loot-stats em.up { color: #6fe38a; }
+.loot-stats em.dn { color: #f06565; }
 
 .loot-equip-btn {
   cursor: pointer;
-  padding: 8px 15px;
+  padding: 8px 14px;
+  flex-shrink: 0;
   font-family: var(--font-kr);
   font-size: 12px;
   font-weight: 800;
   color: #f8eedc;
   background: linear-gradient(180deg, #745524, #3d2a0f);
   border: 1px solid var(--brass-hi);
-  box-shadow: inset 0 1px 0 rgba(255, 232, 170, 0.35);
 }
 
 /* ==========================================================================
-   Bottom Forged Iron Console (Blood Orb + Painted Skill Dock + Weapon Plaque)
+   Bottom Focused Gothic Console:
+   [Blood Orb] + [LMB | RMB(Whirlwind) | D | F  ||  6 Essence Sockets] + [Illustrated Weapon Plaque]
    ========================================================================== */
 .hud-bottom {
   position: fixed;
@@ -586,13 +602,12 @@ body,
   pointer-events: auto;
 }
 
-/* Real CC0 Forged Crimson Blood Orb */
 .hp-orb-wrap {
   position: relative;
-  width: 88px;
-  height: 88px;
+  width: 86px;
+  height: 86px;
   flex-shrink: 0;
-  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.9));
+  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.92));
 }
 
 .hp-orb-glass {
@@ -620,10 +635,10 @@ body,
   position: absolute;
   top: 10px;
   left: 14px;
-  width: 26px;
-  height: 15px;
+  width: 24px;
+  height: 14px;
   border-radius: 50%;
-  background: rgba(255, 240, 230, 0.26);
+  background: rgba(255, 240, 230, 0.25);
   transform: rotate(-28deg);
   pointer-events: none;
 }
@@ -643,32 +658,30 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 800;
   color: #fff4e4;
-  text-shadow: 0 2px 5px #000, 0 0 8px rgba(0, 0, 0, 0.95);
+  text-shadow: 0 2px 5px #000;
   pointer-events: none;
 }
 
 .hp-orb-text small {
   font-size: 9px;
   color: #ddb8b8;
-  letter-spacing: 0.08em;
 }
 
-/* Sculpted Gothic Hammered-Iron Action Bar Dock */
+/* Main Action Dock + 6 Linked Essence Sockets */
 .skill-dock {
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 2px 6px;
+  padding: 2px 7px;
   background:
-    linear-gradient(180deg, rgba(22, 20, 26, 0.68), rgba(8, 8, 11, 0.92)),
+    linear-gradient(180deg, rgba(22, 20, 26, 0.72), rgba(8, 8, 11, 0.94)),
     url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
   border: 15px solid transparent;
   border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.9));
+  filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.92));
 }
 
 .dock-sep {
@@ -678,54 +691,17 @@ body,
   background: linear-gradient(180deg, transparent, var(--brass), transparent);
 }
 
-.skill-cell {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-
-.rank-up-btn {
-  cursor: pointer;
-  position: absolute;
-  top: -26px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 22px;
-  height: 21px;
-  padding: 0;
-  font-family: var(--font-display);
-  font-size: 14px;
-  font-weight: 800;
-  line-height: 19px;
-  color: #1a1104;
-  background: linear-gradient(180deg, #fae092, #be8a2b);
-  border: 1px solid #fff2c4;
-  box-shadow: 0 0 12px rgba(242, 199, 68, 0.8);
-  animation: pulseGold 1.3s ease-in-out infinite;
-}
-
-@keyframes pulseGold {
-  0%,
-  100% {
-    transform: translateX(-50%) scale(1);
-  }
-  50% {
-    transform: translateX(-50%) scale(1.1);
-  }
-}
-
 .skill-slot {
   position: relative;
   cursor: pointer;
-  width: 58px;
-  height: 58px;
+  width: 56px;
+  height: 56px;
   padding: 0;
   display: grid;
   place-items: center;
   background: #0a090d;
-  border: 1px solid rgba(168, 131, 66, 0.65);
-  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.9), 0 4px 10px rgba(0, 0, 0, 0.75);
+  border: 1px solid rgba(179, 140, 70, 0.65);
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.9);
   overflow: hidden;
   transition: transform 0.08s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
@@ -736,10 +712,8 @@ body,
   object-fit: cover;
   display: block;
   pointer-events: none;
-  filter: contrast(1.06) saturate(1.05);
 }
 
-/* CC0 Forged 52x52 Iron Slot Bezel Frame Overlay */
 .skill-slot::after {
   content: '';
   position: absolute;
@@ -758,13 +732,17 @@ body,
   transform: scale(0.94);
 }
 
+.skill-slot.locked .slot-art {
+  filter: grayscale(1) brightness(0.28);
+}
+
 .skill-slot.active-ch {
   border-color: var(--brass-hi);
-  box-shadow: 0 0 18px var(--slot-col, rgba(235, 160, 55, 0.9)), inset 0 0 10px rgba(255, 220, 140, 0.45);
+  box-shadow: 0 0 20px rgba(240, 148, 52, 0.92), inset 0 0 10px rgba(255, 224, 150, 0.5);
 }
 
 .skill-slot.on-cd .slot-art {
-  filter: saturate(0.18) brightness(0.42);
+  filter: saturate(0.18) brightness(0.4);
 }
 
 .slot-cd-mask {
@@ -782,13 +760,26 @@ body,
   inset: 0;
   display: grid;
   place-items: center;
-  font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 800;
   color: #fff3dd;
-  text-shadow: 0 2px 6px #000, 0 0 6px #000;
+  text-shadow: 0 2px 6px #000;
   pointer-events: none;
   z-index: 3;
+}
+
+.slot-lock-tag {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  color: #d8c296;
+  background: rgba(6, 6, 10, 0.65);
+  text-shadow: 0 1px 3px #000;
+  z-index: 3;
+  pointer-events: none;
 }
 
 .slot-key {
@@ -796,130 +787,297 @@ body,
   top: 2px;
   left: 3px;
   padding: 0 3px;
-  background: rgba(8, 7, 10, 0.82);
-  border: 1px solid rgba(168, 131, 66, 0.5);
-  font-family: var(--font-display);
+  background: rgba(8, 7, 10, 0.86);
+  border: 1px solid rgba(179, 140, 70, 0.55);
   font-size: 9px;
   font-weight: 800;
   line-height: 13px;
   color: var(--brass-hi);
-  text-shadow: 0 1px 2px #000;
   z-index: 4;
   pointer-events: none;
 }
 
-.slot-subkey {
-  position: absolute;
-  top: 2px;
-  right: 3px;
+/* 6 Forged Essence Mutation Sockets (2x3 Compact Gothic Matrix right beside Whirlwind!) */
+.essence-rack {
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  grid-template-rows: repeat(2, 28px);
+  gap: 4px;
   padding: 0 2px;
-  background: rgba(8, 7, 10, 0.8);
-  font-family: var(--font-display);
-  font-size: 7.5px;
-  font-weight: 700;
-  line-height: 12px;
-  color: #d1c4ae;
-  z-index: 4;
-  pointer-events: none;
 }
 
-.slot-pips {
+.essence-socket {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  background: radial-gradient(circle at 50% 45%, #16151c, #07070a);
+  border: 1px solid rgba(179, 140, 70, 0.4);
+  box-shadow: inset 0 2px 5px #000;
+  overflow: hidden;
+  cursor: default;
+}
+
+.essence-socket.filled {
+  border-color: var(--ess-col, var(--brass-hi));
+  box-shadow: 0 0 8px var(--ess-col, rgba(232, 201, 130, 0.6)), inset 0 0 4px rgba(0, 0, 0, 0.8);
+}
+
+.essence-socket img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.essence-rank-badge {
   position: absolute;
-  bottom: 3px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 2px;
-  padding: 1px 3px;
-  background: rgba(6, 5, 8, 0.75);
-  z-index: 4;
-  pointer-events: none;
+  right: 1px;
+  bottom: 0;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 10px;
+  padding: 0 2px;
+  background: rgba(5, 5, 8, 0.88);
+  color: var(--brass-hi);
 }
 
-.slot-pip {
-  width: 5px;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.22);
-}
-
-.slot-pip.filled {
-  background: var(--brass-hi);
-  box-shadow: 0 0 4px rgba(223, 190, 120, 0.8);
-}
-
-/* Sculpted Gothic Weapon Plaque beside Skill Dock */
+/* Illustrated Gothic Weapon Plaque (with Hover Rich Tooltip!) */
 .weapon-plaque {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  align-items: center;
+  gap: 10px;
   padding: 2px 8px;
-  min-width: 170px;
+  min-width: 214px;
   height: 86px;
   background:
-    linear-gradient(180deg, rgba(20, 19, 24, 0.72), rgba(9, 9, 13, 0.92)),
+    linear-gradient(180deg, rgba(20, 19, 24, 0.76), rgba(9, 9, 13, 0.94)),
     url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
   border: 14px solid transparent;
   border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.88));
+  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.9));
+  cursor: pointer;
+}
+
+.weapon-icon-box {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border: 2px solid var(--rar-col, #999);
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+}
+
+.weapon-icon-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.weapon-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .weapon-plaque-tag {
   font-size: 10px;
-  letter-spacing: 0.08em;
+  font-weight: 700;
   color: var(--rar-col, #d8d2c6);
-  text-shadow: 0 1px 2px #000;
 }
 
 .weapon-plaque-name {
   font-size: 12px;
   font-weight: 800;
   color: var(--rar-col, #f2e7d2);
-  text-shadow: 0 2px 4px #000;
   white-space: nowrap;
 }
 
 .weapon-plaque-stat {
-  margin-top: 2px;
   font-size: 11px;
   color: #b7afa2;
 }
 
 .weapon-plaque-stat b {
   color: var(--brass-hi);
-  font-family: var(--font-display);
 }
 
-/* Colossus Active Indicator */
-.colossus-bar {
-  position: fixed;
-  left: 50%;
-  bottom: calc(104px + var(--safe-b));
-  transform: translateX(-50%);
+/* Rich Diablo Weapon Hover Tooltip */
+.weapon-tooltip {
+  display: none;
+  position: absolute;
+  right: -14px;
+  bottom: 92px;
+  width: 280px;
+  padding: 6px 10px;
+  background:
+    linear-gradient(180deg, rgba(16, 15, 21, 0.94), rgba(8, 8, 12, 0.98)),
+    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
+  border: 14px solid transparent;
+  border-image: var(--gothic-border-img);
+  filter: drop-shadow(0 14px 36px rgba(0, 0, 0, 0.95));
+  pointer-events: none;
+  z-index: 20;
+}
+
+.weapon-plaque:hover .weapon-tooltip {
+  display: block;
+}
+
+.wt-head {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 16px;
-  background:
-    linear-gradient(180deg, rgba(14, 22, 34, 0.85), rgba(8, 12, 20, 0.94)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 1px solid #63d8ff;
-  box-shadow: 0 0 20px rgba(99, 216, 255, 0.5);
-  font-size: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(179, 140, 70, 0.35);
+}
+
+.wt-head img {
+  width: 54px;
+  height: 54px;
+  border: 2px solid var(--rar-col, var(--brass));
+}
+
+.wt-body {
+  padding-top: 8px;
+  font-size: 11.5px;
+  color: #ccc3b4;
+  line-height: 1.5;
+}
+
+.wt-passive-title {
+  margin-top: 6px;
   font-weight: 800;
-  color: #c2f4ff;
+  color: var(--brass-hi);
 }
 
-.colossus-track {
-  width: 128px;
-  height: 6px;
-  background: #05080f;
-  border: 1px solid rgba(99, 216, 255, 0.4);
+/* ==========================================================================
+   Level 2 Signature Awakening & DNA Essence Imprint Modal (Gothic 3-Card Draft)
+   ========================================================================== */
+.arpg-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(3, 3, 6, 0.82);
+  pointer-events: auto;
+  padding: 16px;
 }
 
-.colossus-fill {
-  height: 100%;
-  width: 100%;
-  background: linear-gradient(90deg, #42b5ff, #ffe08a);
+.modal-card {
+  width: min(680px, 94vw);
+  padding: 14px 16px;
+  text-align: center;
+  background:
+    linear-gradient(180deg, rgba(20, 18, 25, 0.88), rgba(9, 9, 13, 0.97)),
+    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
+  border: 18px solid transparent;
+  border-image: url('/assets/arpg/ui/gothic-frame.svg') 30 / 18px / 4px stretch;
+  filter: drop-shadow(0 20px 60px rgba(0, 0, 0, 0.96));
+}
+
+.modal-card.compact {
+  width: min(430px, 92vw);
+}
+
+.modal-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--brass-hi);
+  margin-bottom: 4px;
+}
+
+.modal-card h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #f4ead6;
+}
+
+.modal-card p {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: #c2b9a9;
+  line-height: 1.55;
+}
+
+.draft-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.draft-grid.four-col {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.draft-card {
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 12px 10px;
+  background: linear-gradient(180deg, rgba(24, 22, 30, 0.92), rgba(10, 10, 14, 0.96));
+  border: 2px solid var(--card-col, var(--brass));
+  box-shadow: inset 0 0 16px rgba(0, 0, 0, 0.85), 0 6px 20px rgba(0, 0, 0, 0.75);
+  color: var(--bone);
+  font-family: var(--font-kr);
+  transition: transform 0.12s ease, filter 0.12s ease, border-color 0.12s ease;
+}
+
+.draft-card:hover:not(:disabled) {
+  transform: translateY(-3px);
+  filter: brightness(1.14);
+  border-color: var(--brass-hi);
+}
+
+.draft-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.44;
+  filter: grayscale(0.8);
+}
+
+.draft-card img {
+  width: 62px;
+  height: 62px;
+  border: 2px solid var(--card-col, var(--brass));
+  margin-bottom: 8px;
+  object-fit: cover;
+}
+
+.draft-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--card-col, var(--brass-hi));
+  margin-bottom: 2px;
+}
+
+.draft-card strong {
+  font-size: 14px;
+  font-weight: 800;
+  color: #f6ecd9;
+  margin-bottom: 5px;
+}
+
+.draft-desc {
+  font-size: 11.5px;
+  color: #c4bcb0;
+  line-height: 1.45;
+}
+
+.draft-synergy {
+  margin-top: 7px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #161006;
+  background: linear-gradient(90deg, #f0cf7b, #d69c36);
 }
 
 /* Floating Touch Joystick (Mobile Only) */
@@ -928,7 +1086,7 @@ body,
   width: 112px;
   height: 112px;
   border-radius: 50%;
-  border: 2px solid rgba(168, 131, 66, 0.55);
+  border: 2px solid rgba(179, 140, 70, 0.55);
   background: radial-gradient(circle, rgba(20, 18, 24, 0.5), rgba(8, 8, 12, 0.22));
   opacity: 0;
   pointer-events: none;
@@ -936,9 +1094,7 @@ body,
   transition: opacity 0.12s ease;
 }
 
-.joy-base.active {
-  opacity: 1;
-}
+.joy-base.active { opacity: 1; }
 
 .joy-knob {
   position: absolute;
@@ -947,70 +1103,28 @@ body,
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #dfbe78, #583f18);
+  background: radial-gradient(circle at 35% 35%, #e8c982, #583f18);
   border: 1px solid #f7e1aa;
   transform: translate(-50%, -50%);
 }
 
-/* Victory / Defeat Modal */
-.arpg-modal {
-  position: fixed;
-  inset: 0;
-  z-index: 25;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(4, 4, 7, 0.84);
-  pointer-events: auto;
-  padding: 20px;
-}
-
-.modal-card {
-  width: min(430px, 92vw);
-  padding: 18px 18px;
-  text-align: center;
-  background:
-    linear-gradient(180deg, rgba(22, 20, 26, 0.82), rgba(10, 10, 14, 0.96)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 18px solid transparent;
-  border-image: url('/assets/arpg/ui/gothic-frame.svg') 30 / 18px / 4px stretch;
-  filter: drop-shadow(0 20px 56px rgba(0, 0, 0, 0.92));
-}
-
-.modal-card h2 {
-  margin: 0 0 10px;
-  font-family: var(--font-display);
-  font-size: 26px;
-  letter-spacing: 0.14em;
-  color: var(--brass-hi);
-  text-shadow: 0 2px 6px #000;
-}
-
-.modal-card p {
-  margin: 0 0 22px;
-  font-size: 13px;
-  color: #c8bfb0;
-  line-height: 1.65;
-}
-
 /* ==========================================================================
-   Responsive Mobile Adaptation (Touch App-Ready)
+   Responsive Mobile Adaptation (390px+ App-Ready)
    ========================================================================== */
-@media (pointer: coarse), (max-width: 820px) {
+@media (pointer: coarse), (max-width: 860px) {
   .slot-key,
-  .slot-subkey,
   .title-key-hint {
     display: none;
   }
 
   .hud-tl {
-    min-width: 150px;
-    padding: 7px 11px;
+    min-width: 158px;
+    padding: 1px 6px 3px;
   }
 
   .minimap-compass {
-    width: 86px;
-    height: 86px;
+    width: 88px;
+    height: 88px;
   }
 
   .minimap {
@@ -1019,9 +1133,8 @@ body,
   }
 
   .target-plate {
-    top: calc(74px + var(--safe-t));
+    top: calc(82px + var(--safe-t));
     width: min(300px, 84vw);
-    padding: 6px 10px 8px;
   }
 
   .hud-bottom {
@@ -1029,71 +1142,52 @@ body,
     right: 0;
     transform: none;
     justify-content: center;
-    padding: 0 calc(8px + var(--safe-r)) 0 calc(8px + var(--safe-l));
-    gap: 8px;
-  }
-
-  .hp-orb-wrap {
-    width: 66px;
-    height: 66px;
-  }
-
-  .hp-orb-text {
-    font-size: 13px;
+    padding: 0 6px;
+    gap: 6px;
   }
 
   .weapon-plaque {
     display: none;
   }
 
-  .skill-dock {
-    padding: 6px 8px;
-    gap: 5px;
-  }
-
-  .skill-slot {
-    width: 44px;
-    height: 44px;
-  }
-
-  .dock-sep {
-    height: 30px;
-    margin: 0 1px;
-  }
-}
-
-@media (max-width: 520px) {
-  .hud-bottom {
-    padding: 0 4px;
-    gap: 4px;
-  }
-
   .hp-orb-wrap {
-    width: 52px;
-    height: 52px;
+    width: 56px;
+    height: 56px;
   }
 
-  .hp-orb-text {
-    font-size: 11px;
-  }
-
-  .hp-orb-text small {
-    font-size: 7px;
-  }
+  .hp-orb-text { font-size: 12px; }
+  .hp-orb-text small { font-size: 7px; }
 
   .skill-dock {
-    padding: 1px 2px;
-    gap: 3px;
+    padding: 1px 3px;
+    gap: 4px;
     border-width: 10px;
     border-image-width: 11px;
   }
 
   .skill-slot {
-    width: 37px;
-    height: 37px;
+    width: 40px;
+    height: 40px;
+  }
+
+  .essence-rack {
+    grid-template-columns: repeat(3, 20px);
+    grid-template-rows: repeat(2, 20px);
+    gap: 2px;
+  }
+
+  .essence-socket {
+    width: 20px;
+    height: 20px;
   }
 
   .dock-sep {
-    display: none;
+    height: 28px;
+    margin: 0 1px;
+  }
+
+  .draft-grid,
+  .draft-grid.four-col {
+    grid-template-columns: 1fr;
   }
 }

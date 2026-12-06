@@ -23,7 +23,7 @@ interface MistPatch {
   phase: number;
 }
 
-const MAX_TORCH_LIGHTS = 5;
+const MAX_TORCH_LIGHTS = 6;
 
 /**
  * 100% 3D KayKit Dungeon Remastered 1.1 World Renderer:
@@ -65,9 +65,9 @@ export class DungeonWorld {
     this.floorClickPlane.position.y = 0;
     scene.add(this.floorClickPlane);
 
-    // Pooled warm dynamic dungeon torch lights (budget-capped for rock-solid 60fps on mobile!)
+    // Pooled warm dynamic dungeon torch lights (tight golden Diablo-1 wall pools!)
     for (let i = 0; i < MAX_TORCH_LIGHTS; i++) {
-      const pl = new THREE.PointLight(0xff8e3c, 0, 15, 1.45);
+      const pl = new THREE.PointLight(0xff8430, 0, 12.5, 1.52);
       pl.castShadow = false;
       scene.add(pl);
       this.torchLights.push(pl);
@@ -163,10 +163,10 @@ export class DungeonWorld {
     this.clear();
     this.map = map;
 
-    // Deep gothic abyss pit floor far below the iron floor grates
+    // Deep pitch-black gothic abyss pit floor far below the iron floor grates
     const abyss = new THREE.Mesh(
       new THREE.PlaneGeometry(110, 110),
-      new THREE.MeshBasicMaterial({ color: 0x07080d }),
+      new THREE.MeshBasicMaterial({ color: 0x030306 }),
     );
     abyss.rotation.x = -Math.PI / 2;
     abyss.position.y = -1.25;
@@ -288,15 +288,15 @@ export class DungeonWorld {
       });
     }
 
-    // 5. Drifting Low-Lying Subterranean Ground Mist Patches (creates rich atmospheric crypt air!)
+    // 5. Light-Reactive Low-Lying Subterranean Mist (catches warm torch/hero light, pitch-black in unlit distance!)
     const mistGeo = new THREE.PlaneGeometry(11.5, 11.5);
     mistGeo.rotateX(-Math.PI / 2);
-    const mistMat = new THREE.MeshBasicMaterial({
+    const mistMat = new THREE.MeshLambertMaterial({
       map: this.mistTexture,
+      color: 0x7b90b2,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.3,
       depthWrite: false,
-      blending: THREE.NormalBlending,
     });
     for (let i = 0; i < map.floors.length; i += 6) {
       const f = map.floors[i];
@@ -327,7 +327,13 @@ export class DungeonWorld {
     for (let i = 0; i < this.torchLights.length; i++) {
       const light = this.torchLights[i];
       const item = ranked[i];
-      if (!item || item.d2 > 28 * 28) {
+      if (!item) {
+        light.intensity = 0;
+        continue;
+      }
+      const dist = Math.sqrt(item.d2);
+      const rangeFade = THREE.MathUtils.clamp(1 - (dist - 15.5) / 7.5, 0, 1);
+      if (rangeFade <= 0) {
         light.intensity = 0;
         continue;
       }
@@ -337,7 +343,7 @@ export class DungeonWorld {
         Math.cos(this.time * 16.7 + item.idx * 3.7) * 0.06;
       light.position.set(item.t.x, item.t.y, item.t.z);
       light.color.setHex(item.t.color);
-      light.intensity = item.t.intensity * flicker;
+      light.intensity = item.t.intensity * 2.15 * flicker * rangeFade;
     }
 
     // 2. Animate flickering torch flame sprites
