@@ -113,9 +113,9 @@ export class ArpgVfx {
     this.atlas.minFilter = THREE.LinearFilter;
     this.atlas.magFilter = THREE.LinearFilter;
 
-    // 1. Pooled 4x4 VFX Atlas Sprites (88 slots)
+    // 1. Pooled 4x4 VFX Atlas Sprites (120 slots for horde swarms)
     const quadGeo = new THREE.PlaneGeometry(1, 1);
-    for (let i = 0; i < 88; i++) {
+    for (let i = 0; i < 120; i++) {
       const mat = new THREE.MeshBasicMaterial({
         map: this.atlas.clone(),
         transparent: true,
@@ -183,7 +183,7 @@ export class ArpgVfx {
       this.debrisMesh.setColorAt(i, new THREE.Color(0xffffff));
     }
 
-    // 3. Instanced Blob Shadows (48 slots)
+    // 3. Instanced Blob Shadows (128 slots for dense Survivors hordes)
     const shadowTex = this.createBlobShadowTexture();
     const shadowGeo = new THREE.PlaneGeometry(1, 1);
     shadowGeo.rotateX(-Math.PI / 2);
@@ -193,7 +193,7 @@ export class ArpgVfx {
       opacity: 0.56,
       depthWrite: false,
     });
-    this.shadowMesh = new THREE.InstancedMesh(shadowGeo, shadowMat, 48);
+    this.shadowMesh = new THREE.InstancedMesh(shadowGeo, shadowMat, 128);
     this.shadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.shadowMesh.frustumCulled = false;
     scene.add(this.shadowMesh);
@@ -445,33 +445,37 @@ export class ArpgVfx {
     dirZ: number,
     color: number,
     heavy: boolean,
+    compact = false,
   ): void {
+    const scaleBias = compact ? 0.52 : 1.0;
     // Crisp bright flash + impact star + directional sparks + brief dynamic light flash!
     this.spawnSprite({
       tile: heavy ? VFX_TILE.STAR_06 : VFX_TILE.SPARK_04,
       x,
       y,
       z,
-      color: heavy ? 0xffe066 : color,
-      startScale: heavy ? 1.45 : 0.95,
-      endScale: heavy ? 2.6 : 1.7,
-      life: heavy ? 0.22 : 0.15,
+      color: heavy ? 0xffcc48 : color,
+      startScale: (heavy ? 1.45 : 0.95) * scaleBias,
+      endScale: (heavy ? 2.6 : 1.7) * scaleBias,
+      life: compact ? 0.12 : heavy ? 0.22 : 0.15,
       rotY: Math.random() * Math.PI * 2,
     });
-    this.spawnSprite({
-      tile: VFX_TILE.CIRCLE_02,
-      x,
-      y: 0.15,
-      z,
-      color: heavy ? 0xff9840 : color,
-      startScale: 0.6,
-      endScale: heavy ? 2.6 : 1.5,
-      life: 0.22,
-      flat: true,
-    });
+    if (!compact) {
+      this.spawnSprite({
+        tile: VFX_TILE.CIRCLE_02,
+        x,
+        y: 0.15,
+        z,
+        color: heavy ? 0xff9840 : color,
+        startScale: 0.6,
+        endScale: heavy ? 2.6 : 1.5,
+        life: 0.22,
+        flat: true,
+      });
+    }
 
     // Directional sparks flying along the impact vector!
-    const sparkCount = heavy ? 10 : 5;
+    const sparkCount = compact ? (heavy ? 5 : 2) : heavy ? 10 : 5;
     const len = Math.max(0.01, Math.hypot(dirX, dirZ));
     const nx = dirX / len;
     const nz = dirZ / len;

@@ -1,6 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { generateChunkSpec } from '@/arpg/ChunkedInfiniteWorld';
+import {
+  ARENA_BIOMES,
+  ELITE_AFFIXES,
+  getWavePhase,
+  SURVIVAL_DURATION_SEC,
+  SURVIVOR_PASSIVES,
+  ULTIMATE_AWAKENINGS,
+  WHIRLWIND_CORE_LEVELS,
+} from '@/arpg/SurvivorsConfig';
 import {
   buildCatacombMap,
   cellToWorld,
@@ -18,6 +28,7 @@ import {
   ENEMY_ARCHETYPES,
   ESSENCE_POOL,
   getWhirlwindStage,
+  HERO_BASE_STATS,
   HERO_DUAL_AXE_LOADOUT,
   WHIRLWIND_STAGES,
 } from '@/arpg/types';
@@ -245,6 +256,61 @@ describe('NOBODY — Pure Dual-Axe Whirlwind Evolution ARPG', () => {
       const sig1 = m1.grid.map((r) => r.join('')).join('|');
       const sig2 = m2.grid.map((r) => r.join('')).join('|');
       expect(sig1, `${id} should differ between seeds`).not.toBe(sig2);
+    }
+  });
+
+  it('defines Survivors 4 infinite arenas, 10-level Whirlwind curve, 3 Ultimates, 6 D2 Affixes & painful early balance', () => {
+    expect(ARENA_BIOMES).toHaveLength(4);
+    expect(SURVIVAL_DURATION_SEC).toBe(600);
+    expect(WHIRLWIND_CORE_LEVELS).toHaveLength(10);
+    expect(WHIRLWIND_CORE_LEVELS.filter((l) => l.breakthrough)).toHaveLength(4);
+
+    for (let i = 1; i < WHIRLWIND_CORE_LEVELS.length; i++) {
+      expect(WHIRLWIND_CORE_LEVELS[i].dmgMult).toBeGreaterThan(WHIRLWIND_CORE_LEVELS[i - 1].dmgMult);
+      expect(WHIRLWIND_CORE_LEVELS[i].radius).toBeGreaterThan(WHIRLWIND_CORE_LEVELS[i - 1].radius);
+      expect(WHIRLWIND_CORE_LEVELS[i].tickInterval).toBeLessThan(WHIRLWIND_CORE_LEVELS[i - 1].tickInterval);
+    }
+
+    expect(Object.keys(ULTIMATE_AWAKENINGS)).toHaveLength(3);
+    expect(Object.keys(ELITE_AFFIXES)).toHaveLength(6);
+    expect(Object.keys(SURVIVOR_PASSIVES)).toHaveLength(4);
+
+    // Painful early game verification: Lv.1 enemy hit >= 15% of hero max HP (~220 HP -> >= 33 dmg)
+    const earlyWave = getWavePhase(10, ARENA_BIOMES[0]);
+    const earlyFootmanDmg = ENEMY_ARCHETYPES.footman.damage * earlyWave.dmgMult;
+    expect(earlyFootmanDmg).toBeGreaterThanOrEqual(HERO_BASE_STATS.maxHp * 0.15);
+
+    // Verify endless chunk generation across all 4 biomes & valid GLTF paths
+    const coords = [
+      [0, 0],
+      [1, 0],
+      [-2, 3],
+      [5, -4],
+    ] as const;
+    const checked = new Set<string>();
+    for (const biome of ARENA_BIOMES) {
+      for (const [cx, cz] of coords) {
+        const ch = generateChunkSpec(biome.id, 2026, cx, cz);
+        expect(ch.floors).toHaveLength(100);
+        for (const f of ch.floors) {
+          if (!checked.has(f.asset)) {
+            expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, f.asset)), `Missing chunk floor: ${f.asset}`).toBe(true);
+            checked.add(f.asset);
+          }
+        }
+        for (const pr of ch.props) {
+          if (!checked.has(pr.asset)) {
+            expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, pr.asset)), `Missing chunk prop: ${pr.asset}`).toBe(true);
+            checked.add(pr.asset);
+          }
+        }
+        for (const d of ch.destructibles) {
+          if (!checked.has(d.asset)) {
+            expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, d.asset)), `Missing chunk destructible: ${d.asset}`).toBe(true);
+            checked.add(d.asset);
+          }
+        }
+      }
     }
   });
 });

@@ -36,7 +36,7 @@ export class FloatingTextLayer {
     }
     this.ctx = ctx;
 
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 56; i++) {
       this.pool.push({
         active: false,
         wx: 0,

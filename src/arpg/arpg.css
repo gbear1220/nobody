@@ -406,12 +406,64 @@ body,
   transition: width 0.2s ease;
 }
 
-/* Top-Center Soulslike Enemy Target Bar */
-.target-plate {
+/* Top-Center Survival Clock + Enemy Target Bar */
+.hud-top-center {
   position: fixed;
-  top: calc(14px + var(--safe-t));
+  top: calc(12px + var(--safe-t));
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.survivors-timer-box {
+  padding: 6px 18px 7px;
+  text-align: center;
+  min-width: 210px;
+}
+
+.timer-main-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+}
+
+.timer-clock {
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fff6e0;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 8px #000;
+}
+
+.timer-cap {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold-hi);
+}
+
+.timer-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #cfc6b4;
+}
+
+.timer-dot {
+  opacity: 0.5;
+}
+
+.target-plate {
   width: min(390px, 54vw);
   padding: 8px 16px 10px;
   text-align: center;
@@ -1367,6 +1419,82 @@ body,
   border-style: dashed;
 }
 
+/* Title Arena Selector Strip (Halls of Torment style) */
+.arena-select-grid {
+  width: min(880px, 94vw);
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.arena-card {
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  padding: 11px 13px;
+  font-family: var(--font-kr);
+  color: var(--bone);
+  transition: transform 0.12s ease, border-color 0.14s ease, filter 0.14s ease;
+}
+
+.arena-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold-hi);
+  filter: brightness(1.08);
+}
+
+.arena-card.is-selected {
+  border-color: var(--gold-hi);
+  background: linear-gradient(180deg, rgba(102, 22, 26, 0.92), rgba(28, 8, 10, 0.96));
+  box-shadow: 0 0 22px rgba(241, 220, 177, 0.25), inset 0 0 18px rgba(0, 0, 0, 0.72);
+}
+
+.arena-top {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+  font-size: 10.5px;
+}
+
+.arena-stars {
+  color: #f7c95c;
+  letter-spacing: 0.08em;
+}
+
+.arena-rec {
+  color: #9e9688;
+  font-weight: 700;
+}
+
+.arena-rec.is-cleared {
+  color: #6dff9e;
+}
+
+.arena-card strong {
+  font-size: 14px;
+  font-weight: 800;
+  color: #fff5e0;
+  margin-bottom: 4px;
+}
+
+.arena-card > span {
+  font-size: 11px;
+  color: #bfb6a6;
+  line-height: 1.38;
+}
+
+.skill-slot.primary-slot.active-ch {
+  border-color: #ffd86e;
+  box-shadow:
+    inset 0 0 14px rgba(255, 190, 68, 0.35),
+    0 0 18px rgba(255, 196, 82, 0.45);
+}
+
 /* Floating Touch Joystick (Mobile Only — centered cleanly under touching finger!) */
 .joy-base {
   position: fixed;
@@ -1406,10 +1534,80 @@ body,
     display: none;
   }
 
+  #arpg-ww-key-tag {
+    display: block;
+    font-size: 9.5px;
+    top: auto;
+    left: 50%;
+    right: auto;
+    bottom: 3px;
+    transform: translateX(-50%);
+    padding: 1px 7px;
+    border-radius: 6px;
+  }
+
+  .target-name {
+    font-size: 11.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 168px;
+  }
+
+  .target-role {
+    font-size: 9.5px;
+    white-space: nowrap;
+  }
+
+  .arena-select-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+
+  .arena-card {
+    padding: 8px 10px;
+  }
+
+  .arena-card > span {
+    font-size: 10px;
+  }
+
   .hud-tl {
     min-width: 148px;
     padding: 5px 10px 5px 6px;
     gap: 8px;
+  }
+
+  .hud-top-center {
+    top: calc(74px + var(--safe-t));
+    left: calc(16px + var(--safe-l));
+    transform: none;
+    align-items: flex-start;
+  }
+
+  .survivors-timer-box {
+    min-width: 158px;
+    padding: 4px 10px 5px;
+    text-align: left;
+  }
+
+  .timer-main-row {
+    justify-content: flex-start;
+    gap: 7px;
+  }
+
+  .timer-clock {
+    font-size: 15px;
+  }
+
+  .timer-cap,
+  .timer-sub-row {
+    font-size: 10px;
+    justify-content: flex-start;
+  }
+
+  .target-plate {
+    width: min(260px, 68vw);
   }
 
   .hero-portrait-frame {
@@ -1438,11 +1636,6 @@ body,
   .minimap {
     width: 76px;
     height: 76px;
-  }
-
-  .target-plate {
-    top: calc(82px + var(--safe-t));
-    width: min(300px, 84vw);
   }
 
   /* Mobile Ergonomic Layout:

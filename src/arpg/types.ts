@@ -118,9 +118,9 @@ export const DNA_FAMILY_META: Record<DnaFamily, { label: string; colorHex: strin
 
 export const HERO_BASE_STATS = {
   name: '무명 쌍도끼 해골 전사',
-  title: '지하묘역의 잊혀진 고유 개체',
-  maxHp: 240,
-  moveSpeed: 4.65,
+  title: '무한 전장의 폭풍 해골',
+  maxHp: 220,
+  moveSpeed: 4.95,
   radius: 0.46,
   potionCooldown: 13.0,
   rollCooldown: 2.1,
