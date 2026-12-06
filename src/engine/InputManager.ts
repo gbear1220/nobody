@@ -77,8 +77,8 @@ export class InputManager {
     if (this.modalOpen) return;
     // 이미 드래그 포인터가 잡혀있으면 무시 (멀티터치 시 첫 이동 손가락 유지)
     if (this.activePointerId !== null) return;
-    // 데스크톱 마우스의 경우 좌클릭만 허용
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // 터치/펜 입력 전용 플로팅 조이스틱 (데스크톱 마우스 좌클릭은 디아블로 타겟팅/이동이 담당!)
+    if (e.pointerType === 'mouse') return;
 
     e.preventDefault();
     this.activePointerId = e.pointerId;
@@ -217,10 +217,10 @@ export class InputManager {
 
     let x = 0;
     let z = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) z -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) z += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
+    if (this.keys.has('ArrowUp')) z -= 1;
+    if (this.keys.has('ArrowDown')) z += 1;
+    if (this.keys.has('ArrowLeft')) x -= 1;
+    if (this.keys.has('ArrowRight')) x += 1;
 
     const len = Math.hypot(x, z);
     if (len > 0) {

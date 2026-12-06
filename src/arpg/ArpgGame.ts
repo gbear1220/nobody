@@ -4,32 +4,40 @@ import { InputManager } from '@/engine/InputManager';
 import { FloatingTextLayer } from '@/ui/FloatingTextLayer';
 import { ArpgAudio } from './ArpgAudio';
 import { ArpgVfx, VFX_TILE, type LootBeamHandle } from './ArpgVfx';
-import { ArpgAssetBank, type SpawnedActor } from './CharacterRig';
-import { ModularWorld } from './ModularWorld';
+import { ArpgAssetBank, type AnimKey, type SpawnedActor } from './CharacterRig';
+import {
+  buildCatacombMap,
+  MAP_COLS,
+  MAP_ROWS,
+  resolveMapCollision,
+  TILE_SIZE,
+  worldToCell,
+  type CatacombMap,
+} from './DungeonMap';
+import { DungeonWorld, type ActiveDestructible } from './DungeonWorld';
 import {
   ENEMY_ARCHETYPES,
-  HERO_CLASSES,
+  HERO_BASE_STATS,
+  HERO_STARTER_WEAPON,
   RARITY_COLORS,
-  SKILL_UPGRADES,
+  SKILL_SPECS,
   WEAPON_LOOT_POOL,
-  ZONES,
-  type EliteAffix,
   type EnemyArchetype,
-  type HeroClassId,
   type ItemRarity,
+  type SkillSlotKey,
   type WeaponItem,
-  type ZoneId,
 } from './types';
-import {
-  generateZoneLayout,
-  GRID_COLS,
-  resolveWorldCollision,
-  type ZoneLayout,
-} from './ZoneLayout';
 import './arpg.css';
 
 interface ActiveEnemy {
   id: number;
+  partyId: string;
+  partyName: string;
+  homeX: number;
+  homeZ: number;
+  aggroRadius: number;
+  leashRadius: number;
+  aggroed: boolean;
   archetype: EnemyArchetype;
   actor: SpawnedActor;
   x: number;
@@ -40,18 +48,26 @@ interface ActiveEnemy {
   hp: number;
   maxHp: number;
   attackTimer: number;
-  windupTimer: number;
-  windupX: number;
-  windupZ: number;
+  staggerTimer: number;
+  stunTimer: number;
   slowTimer: number;
-  isElite: boolean;
-  affix?: EliteAffix;
-  auraMesh?: THREE.Mesh;
+  hitstopTimer: number;
+  // Pending telegraphed attack (circle / cone / aim-line / heal)
+  pendingCast: {
+    kind: 'circle' | 'cone' | 'line' | 'melee';
+    timer: number;
+    x: number;
+    z: number;
+    facing: number;
+    radius: number;
+    arc?: number;
+    damage: number;
+  } | null;
   dead: boolean;
   deathTimer: number;
 }
 
-interface Projectile {
+interface EnemyProjectile {
   mesh: THREE.Mesh;
   x: number;
   y: number;
@@ -59,15 +75,8 @@ interface Projectile {
   vx: number;
   vz: number;
   damage: number;
-  crit: boolean;
-  fromPlayer: boolean;
-  pierceLeft: number;
-  hitSet: Set<number>;
   life: number;
-  color: number;
-  element?: WeaponItem['element'];
   radius: number;
-  aoeRadius?: number;
 }
 
 interface DroppedLoot {
@@ -79,7 +88,39 @@ interface DroppedLoot {
   weaponMesh: THREE.Object3D | null;
 }
 
-const ZONE_ORDER: ZoneId[] = ['crypt', 'outpost', 'citadel'];
+interface SwingState {
+  active: boolean;
+  step: number; // 0 = diag, 1 = horiz, 2 = jump chop finisher
+  elapsed: number;
+  impactTime: number;
+  totalTime: number;
+  impactFired: boolean;
+  facing: number;
+  lungeSpeed: number;
+  targetEnemyId: number | null;
+  targetDestructId: number | null;
+}
+
+type ClickTarget =
+  | { kind: 'enemy'; id: number }
+  | { kind: 'destruct'; id: number }
+  | { kind: 'point'; x: number; z: number }
+  | null;
+
+// Handcrafted crisp SVG icons for Forged Gothic Skill Slots (ZERO raw emojis!)
+const SKILL_ICONS: Record<'LMB' | SkillSlotKey, string> = {
+  LMB: `<svg viewBox="0 0 24 24"><path d="M20.5 3.5L14 5l-7.5 7.5-2-2-1.4 1.4 2.6 2.6-2.7 2.7 1.8 1.8 2.7-2.7 2.6 2.6 1.4-1.4-2-2L17 8l3.5-4.5z"/></svg>`,
+  Q: `<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 1 8.6 6.3l-2.1.7A6.8 6.8 0 0 0 7 7.6L9.4 10H3V3.6l2.4 2.4A9 9 0 0 1 12 3zm9 11.4V21l-2.4-2.4A9 9 0 0 1 3.4 14.7l2.1-.7A6.8 6.8 0 0 0 17 16.4L14.6 14H21z"/></svg>`,
+  W: `<svg viewBox="0 0 24 24"><path d="M12 2l2.2 4.8L19 5l-2.2 4.8L22 12l-5.2 2.2L19 19l-4.8-1.8L12 22l-2.2-4.8L5 19l2.2-4.8L2 12l5.2-2.2L5 5l4.8 1.8L12 2zm0 6.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5z"/></svg>`,
+  E: `<svg viewBox="0 0 24 24"><path d="M3 12l8-7v4.5h9v5h-9V19l-8-7zm15.5-5.5L22 10l-3.5 3.5v-7z"/></svg>`,
+  R: `<svg viewBox="0 0 24 24"><path d="M13 2L4.5 13.5H11L9.5 22 19.5 10.5H13L13 2z"/></svg>`,
+  D: `<svg viewBox="0 0 24 24"><path d="M9 3h6v2l-1 1v2.2l4.2 5.4A4.5 4.5 0 0 1 14.6 21H9.4a4.5 4.5 0 0 1-3.6-7.4L10 8.2V6L9 5V3zm2 9v2H9v2h2v2h2v-2h2v-2h-2v-2h-2z"/></svg>`,
+  F: `<svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 7.7 10.2l-2.2-.7A5.8 5.8 0 1 1 12 6.2V9l5-4-5-4v3z"/></svg>`,
+};
+
+const MUTE_ICON_ON = `<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>`;
+const MUTE_ICON_OFF = `<svg viewBox="0 0 24 24"><path d="M16.5 12a4.5 4.5 0 0 0-2.5-4v2.2l2.4 2.4c.1-.2.1-.4.1-.6zM19 12c0 .9-.2 1.8-.5 2.6l1.5 1.5A8.8 8.8 0 0 0 21 12c0-4.3-3-7.9-7-8.8v2.1c2.9.9 5 3.5 5 6.7zM4.3 3L3 4.3 7.7 9H3v6h4l5 5v-6.7l4.2 4.2c-.7.5-1.4.9-2.2 1.2v2.1a8.8 8.8 0 0 0 3.7-1.8l2 2 1.3-1.3L4.3 3zM12 4L9.9 6.1 12 8.2V4z"/></svg>`;
+const RESET_ICON = `<svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-4.9 6H5a7 7 0 1 0 7-8z"/></svg>`;
 
 export class ArpgGame {
   private readonly rootEl: HTMLElement;
@@ -89,115 +130,161 @@ export class ArpgGame {
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly heroLight: THREE.PointLight;
-  private readonly fog: THREE.Fog;
+  private readonly colossusLight: THREE.PointLight;
 
   private readonly assets = new ArpgAssetBank();
-  private readonly world: ModularWorld;
+  private readonly world: DungeonWorld;
   private readonly vfx: ArpgVfx;
   private readonly audio = new ArpgAudio();
   private readonly fxCanvas: HTMLCanvasElement;
+  private readonly fxCtx: CanvasRenderingContext2D;
   private readonly floatingText: FloatingTextLayer;
   private input!: InputManager;
   private readonly loop: GameLoop;
 
-  private mode: 'loading' | 'title' | 'play' | 'upgrade' | 'pause' | 'dead' | 'victory' = 'loading';
-  private selectedClass: HeroClassId = 'warrior';
-  private zoneIndex = 0;
-  private zoneSeed = 1337;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpProj = new THREE.Vector3();
+
+  private mode: 'loading' | 'title' | 'play' | 'dead' | 'victory' = 'loading';
   private elapsed = 0;
 
-  // Hero state
+  // Hero State (Single Class: Unique Melee Skeleton Warrior)
   private heroActor: SpawnedActor | null = null;
   private heroX = 0;
   private heroZ = 0;
-  private heroFacing = 0;
-  private heroHp = 145;
-  private heroMaxHp = 145;
+  private heroFacing = Math.PI * 0.75;
+  private heroHp = HERO_BASE_STATS.maxHp;
+  private heroMaxHp = HERO_BASE_STATS.maxHp;
   private heroGold = 0;
-  private heroKills = 0;
-  private zoneKills = 0;
-  private heroSouls = 0;
-  private nextUpgradeSouls = 75;
-  private heroWeapon: WeaponItem = HERO_CLASSES.warrior.starterWeapon;
-  private skillRanks = new Map<string, number>();
+  private heroXp = 0;
+  private nextSkillPointXp = 85;
+  private unspentSkillPoints = 0;
+  private heroWeapon: WeaponItem = { ...HERO_STARTER_WEAPON };
+  private defeatedParties = new Set<string>();
 
-  private attackCooldown = 0;
+  // Q / W / E / R / D / F Skill Ranks & Cooldowns
+  private skillRanks: Record<SkillSlotKey, number> = { Q: 1, W: 1, E: 1, R: 1, D: 1, F: 1 };
+  private cooldowns: Record<SkillSlotKey, number> = { Q: 0, W: 0, E: 0, R: 0, D: 0, F: 0 };
+
+  // Input / Click-to-Attack / Channeling State
+  private lmbDown = false;
+  private rmbDown = false;
+  private qKeyDown = false;
+  private cursorWorldX = 0;
+  private cursorWorldZ = 0;
+  private cursorValid = false;
+  private clickTarget: ClickTarget = null;
+  private hoveredEnemyId: number | null = null;
+  private hoveredDestructId: number | null = null;
+  private hoverRing: THREE.Mesh;
+
+  // Frame-Synced 3-Hit Combo State
+  private swing: SwingState = {
+    active: false,
+    step: 0,
+    elapsed: 0,
+    impactTime: 0.16,
+    totalTime: 0.54,
+    impactFired: false,
+    facing: 0,
+    lungeSpeed: 0,
+    targetEnemyId: null,
+    targetDestructId: null,
+  };
   private comboStep = 0;
-  private dashCooldown = 0;
-  private dashTimer = 0;
-  private dashDirX = 0;
-  private dashDirZ = 1;
-  private ultCooldown = 0;
-  private ultActiveTimer = 0;
-  private ultTickTimer = 0;
-  private frenzyTimer = 0;
+  private comboResetTimer = 0;
+  private attackCooldown = 0;
+  private heroHitstopTimer = 0;
   private hurtGrace = 0;
-  private hitstopTimer = 0;
+  private stepSoundTimer = 0;
 
-  // Camera shake & smooth tracking
+  // Active Skill States
+  private isChannelingWhirlwind = false;
+  private whirlwindTickTimer = 0;
+  private chargeState: { active: boolean; timer: number; dirX: number; dirZ: number } = {
+    active: false,
+    timer: 0,
+    dirX: 0,
+    dirZ: 1,
+  };
+  private rollState: { active: boolean; elapsed: number; duration: number; dirX: number; dirZ: number; dustTimer: number } = {
+    active: false,
+    elapsed: 0,
+    duration: 0.38,
+    dirX: 0,
+    dirZ: 1,
+    dustTimer: 0,
+  };
+  private colossusTimer = 0;
+  private colossusDuration = 10.0;
+  private colossusVisualRatio = 0;
+  private colossusBoltTimer = 0;
+  private colossusZapTimer = 0;
+
+  // Camera & Visceral Screen Punch
   private camX = 0;
   private camZ = 0;
-  private camTrauma = 0;
-  private camRecoilX = 0;
-  private camRecoilZ = 0;
+  private camShake = 0;
+  private camPunchX = 0;
+  private camPunchZ = 0;
   private camZoom = 1.0;
-  private frustumSize = 15.5;
+  private frustumSize = 14.6;
   private viewW = 1280;
   private viewH = 800;
 
   // Entities
   private enemies: ActiveEnemy[] = [];
-  private projectiles: Projectile[] = [];
+  private projectiles: EnemyProjectile[] = [];
   private loots: DroppedLoot[] = [];
   private nextEntityId = 1;
-  private bossSpawned = false;
-  private bossSlain = false;
-  private activeBoss: ActiveEnemy | null = null;
-  private encounterTriggered = new Set<number>();
-  private ambientSpawnTimer = 2.5;
-  private frameCounter = 0;
   private nearbyLoot: DroppedLoot | null = null;
+  private visitedCells = new Set<string>();
+  private frameCounter = 0;
+  private lastRoomName = '지하묘역 초입';
 
-  // Shared projectile geometries
-  private readonly arrowGeo = new THREE.ConeGeometry(0.11, 0.85, 6);
-  private readonly orbGeo = new THREE.SphereGeometry(0.24, 10, 8);
-  private readonly enemyShotGeo = new THREE.SphereGeometry(0.22, 8, 8);
+  private readonly enemyShotGeo = new THREE.ConeGeometry(0.1, 0.72, 6);
 
-  // Minimal UI references
+  // UI Elements
   private uiEl!: HTMLElement;
   private loadingEl!: HTMLElement;
   private titleEl!: HTMLElement;
   private hudEl!: HTMLElement;
-  private hpFillEl!: HTMLElement;
-  private hpTextEl!: HTMLElement;
-  private soulFillEl!: HTMLElement;
-  private zoneNameEl!: HTMLElement;
+  private roomTitleEl!: HTMLElement;
   private goldEl!: HTMLElement;
-  private killsEl!: HTMLElement;
+  private partyCountEl!: HTMLElement;
+  private xpFillEl!: HTMLElement;
+  private targetPlateEl!: HTMLElement;
+  private targetNameEl!: HTMLElement;
+  private targetRoleEl!: HTMLElement;
+  private targetFillEl!: HTMLElement;
+  private targetHpNumEl!: HTMLElement;
   private minimapCanvas!: HTMLCanvasElement;
   private minimapCtx!: CanvasRenderingContext2D;
-  private bossBarEl!: HTMLElement;
-  private bossNameEl!: HTMLElement;
-  private bossFillEl!: HTMLElement;
-  private weaponPillEl!: HTMLElement;
-  private dashBtnEl!: HTMLButtonElement;
-  private dashCdEl!: HTMLElement;
-  private ultBtnEl!: HTMLButtonElement;
-  private ultCdEl!: HTMLElement;
+  private hpFillEl!: HTMLElement;
+  private hpNumEl!: HTMLElement;
+  private weaponPlaqueEl!: HTMLElement;
+  private colossusBarEl!: HTMLElement;
+  private colossusFillEl!: HTMLElement;
   private lootPillEl!: HTMLElement;
-  private modalEl!: HTMLElement;
   private bannerEl!: HTMLElement;
   private bannerTimer = 0;
+  private modalEl!: HTMLElement;
   private muteBtnEl!: HTMLButtonElement;
 
-  // Title diorama preview actor
-  private titlePreviewActor: SpawnedActor | null = null;
+  private slotButtons = new Map<SkillSlotKey, HTMLButtonElement>();
+  private slotMasks = new Map<SkillSlotKey, HTMLElement>();
+  private slotCdTexts = new Map<SkillSlotKey, HTMLElement>();
+  private slotPips = new Map<SkillSlotKey, HTMLElement>();
+  private rankUpBtns = new Map<SkillSlotKey, HTMLButtonElement>();
 
   constructor(rootEl: HTMLElement) {
     this.rootEl = rootEl;
-    this.arrowGeo.rotateX(Math.PI / 2);
+    this.enemyShotGeo.rotateX(Math.PI / 2);
 
-    // 1. WebGL Renderer (Mobile DPR cap 1.5, Desktop 2.0, Neutral tone mapping)
+    // 1. WebGL Renderer (Dramatic Dark-Fantasy ACES Filmic grading)
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -208,22 +295,21 @@ export class ArpgGame {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.domElement.className = 'arpg-canvas';
     rootEl.appendChild(this.renderer.domElement);
 
-    // 2. Scene, Cozy-Gothic Lighting & Fixed 45° Diablo Orthographic Camera
+    // 2. Grimdark Gothic Scene, Cold-Moonlight vs Warm-Torch Contrast
     this.scene = new THREE.Scene();
-    this.fog = new THREE.Fog(0x161c28, 26, 62);
-    this.scene.fog = this.fog;
-    this.scene.background = new THREE.Color(0x161c28);
+    this.scene.background = new THREE.Color(0x090a10);
+    this.scene.fog = new THREE.Fog(0x090a10, 26, 56);
 
     this.camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.5, 130);
 
-    this.hemiLight = new THREE.HemisphereLight(0x96b8f0, 0x342c44, 1.28);
+    this.hemiLight = new THREE.HemisphereLight(0x7c96c2, 0x221b26, 1.05);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xe2eeff, 1.78);
+    this.sunLight = new THREE.DirectionalLight(0xcde0ff, 1.45);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
     this.sunLight.shadow.camera.near = 2;
@@ -232,25 +318,41 @@ export class ArpgGame {
     this.sunLight.shadow.camera.right = 22;
     this.sunLight.shadow.camera.top = 22;
     this.sunLight.shadow.camera.bottom = -22;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0004;
     this.scene.add(this.sunLight, this.sunLight.target);
 
-    // Warm Diablo player-centered lantern aura light
-    this.heroLight = new THREE.PointLight(0xffbd6b, 3.0, 15, 1.35);
+    // Warm Diablo lantern aura centered on our Skeleton Warrior
+    this.heroLight = new THREE.PointLight(0xffb566, 2.9, 14, 1.4);
     this.heroLight.position.set(0, 3.2, 0);
     this.scene.add(this.heroLight);
 
-    // 3. 2D Overlay Canvas for crisp floating combat numbers
+    // Crackling cyan-gold Colossus light (0 until R Ultimate activates!)
+    this.colossusLight = new THREE.PointLight(0x6be8ff, 0, 14, 1.3);
+    this.scene.add(this.colossusLight);
+
+    // Target Hover / Click Ground Ring
+    const ringGeo = new THREE.RingGeometry(0.68, 0.86, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    this.hoverRing = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({ color: 0xe6a83a, transparent: true, opacity: 0.88, depthWrite: false, toneMapped: false }),
+    );
+    this.hoverRing.visible = false;
+    this.hoverRing.position.y = 0.05;
+    this.scene.add(this.hoverRing);
+
+    // 3. 2D Canvas for Floating Combat Numbers + World-Space Mini Enemy HP Bars
     this.fxCanvas = document.createElement('canvas');
     this.fxCanvas.className = 'arpg-fx-canvas';
     rootEl.appendChild(this.fxCanvas);
+    this.fxCtx = this.fxCanvas.getContext('2d')!;
     this.floatingText = new FloatingTextLayer(this.fxCanvas);
 
-    // 4. World, VFX & UI
-    this.world = new ModularWorld(this.scene);
+    // 4. 100% 3D World & VFX Engine
+    this.world = new DungeonWorld(this.scene);
     this.vfx = new ArpgVfx(this.scene);
 
-    // 5. Build Ultra-Minimal Responsive UI & Unified PC/Mobile Input
+    // 5. Build Gothic Diablo UI & Bind PC Mouse/Keyboard + Mobile Touch
     this.buildUi();
     this.input = new InputManager({
       touchZone: this.renderer.domElement,
@@ -259,9 +361,9 @@ export class ArpgGame {
     });
     this.handleResize();
     window.addEventListener('resize', () => this.handleResize());
-    this.bindHotkeys();
+    this.bindControls();
 
-    // 6. Start Fixed-60Hz Game Loop & Boot Assets
+    // 6. Fixed-60Hz Loop & Boot
     this.loop = new GameLoop(
       (dt) => this.fixedUpdate(dt),
       (_alpha, renderDt) => this.renderFrame(renderDt),
@@ -272,28 +374,41 @@ export class ArpgGame {
 
   private async boot(): Promise<void> {
     await this.assets.preloadCore();
-    const params = new URLSearchParams(window.location.search);
-    const qClass = params.get('class') as HeroClassId | null;
-    if (qClass && qClass in HERO_CLASSES) {
-      this.selectedClass = qClass;
-    }
-    const qZone = params.get('zone') as ZoneId | null;
-    const initialZone: ZoneId = qZone && ZONE_ORDER.includes(qZone) ? qZone : 'crypt';
-    this.zoneIndex = ZONE_ORDER.indexOf(initialZone);
-
-    const layout = generateZoneLayout(initialZone, this.zoneSeed);
-    await this.world.loadZone(layout);
-    this.applyZoneAtmosphere(initialZone);
+    const map = buildCatacombMap(2026);
+    await this.world.loadMap(map);
+    this.spawnTitleDiorama(map);
     this.loadingEl.hidden = true;
-    this.showTitle();
+    this.titleEl.hidden = false;
+    this.mode = 'title';
   }
 
-  private applyZoneAtmosphere(zoneId: ZoneId): void {
-    const z = ZONES[zoneId];
-    this.scene.background = new THREE.Color(z.fogHex);
-    this.fog.color.setHex(z.fogHex);
-    this.hemiLight.color.setHex(z.ambientHex);
-    this.sunLight.color.setHex(z.sunHex);
+  private spawnTitleDiorama(map: CatacombMap): void {
+    if (this.heroActor) {
+      this.scene.remove(this.heroActor.root);
+      this.heroActor = null;
+    }
+    this.heroActor = this.assets.spawnActor({
+      model: 'Skeleton_Warrior',
+      paletteId: 'skel_warrior',
+      scale: 1.0,
+      eyeGlowHex: 0xff6230,
+      rightWeapon: this.heroWeapon.rightAsset,
+      leftWeapon: this.heroWeapon.leftAsset,
+      castShadow: true,
+      uniqueMaterial: true,
+    });
+    this.heroX = map.spawnPoint.x;
+    this.heroZ = map.spawnPoint.z;
+    this.heroFacing = Math.PI * 0.25;
+    this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+    this.heroActor.root.rotation.y = this.heroFacing;
+    this.heroActor.play('idle', { loop: true, fade: 0 });
+    this.scene.add(this.heroActor.root);
+
+    this.camX = this.heroX;
+    this.camZ = this.heroZ;
+    this.camZoom = 0.72;
+    this.updateCameraProjection();
   }
 
   private handleResize(): void {
@@ -302,9 +417,7 @@ export class ArpgGame {
     this.renderer.setSize(this.viewW, this.viewH, false);
 
     const aspect = this.viewW / this.viewH;
-    // Portrait mobile guarantees >= 13.5u horizontal sightline so enemies & telegraphs stay clear!
-    const baseH = aspect < 1 ? Math.max(15.5, 13.5 / aspect) : 15.2;
-    this.frustumSize = baseH;
+    this.frustumSize = aspect < 1 ? Math.max(15.2, 13.4 / aspect) : 14.4;
     this.updateCameraProjection();
   }
 
@@ -319,101 +432,96 @@ export class ArpgGame {
     this.camera.updateProjectionMatrix();
   }
 
-  private bindHotkeys(): void {
-    window.addEventListener('keydown', (e) => {
-      if (this.mode === 'play') {
-        if (e.code === 'Space') {
-          e.preventDefault();
-          this.tryDash();
-        } else if (e.code === 'KeyQ' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-          e.preventDefault();
-          this.tryUltimate();
-        } else if (e.code === 'KeyE') {
-          if (this.nearbyLoot) this.equipLoot(this.nearbyLoot);
-        } else if (e.code === 'Escape') {
-          this.togglePause();
-        }
-      } else if (this.mode === 'pause' && e.code === 'Escape') {
-        this.togglePause();
-      } else if (this.mode === 'upgrade') {
-        if (e.code === 'Digit1') this.modalEl.querySelectorAll<HTMLButtonElement>('.upg-card')[0]?.click();
-        if (e.code === 'Digit2') this.modalEl.querySelectorAll<HTMLButtonElement>('.upg-card')[1]?.click();
-        if (e.code === 'Digit3') this.modalEl.querySelectorAll<HTMLButtonElement>('.upg-card')[2]?.click();
-      } else if (this.mode === 'title' && e.code === 'Enter') {
-        void this.startNewRun();
-      }
-    });
-  }
-
+  // =========================================================================
+  // Gothic Diablo / Queen's Domain / Warhammer-Inspired UI Builder
+  // =========================================================================
   private buildUi(): void {
+    const vig = document.createElement('div');
+    vig.className = 'arpg-vignette';
+    this.rootEl.appendChild(vig);
+
     this.uiEl = document.createElement('div');
     this.uiEl.className = 'arpg-ui';
     this.uiEl.innerHTML = `
       <div class="arpg-loading" id="arpg-loading">
-        <div class="loading-crest">☠</div>
-        <p>지하묘역의 봉인을 여는 중…</p>
+        <div class="loading-crest"></div>
+        <div class="loading-text">ENTERING CATACOMBS...</div>
       </div>
 
       <section class="arpg-title" id="arpg-title" hidden>
         <div class="title-top">
-          <span class="title-kicker">UNBOUND SKELETON ARPG</span>
+          <span class="title-kicker">FORGOTTEN BONE LORD · ACTION RPG</span>
           <h1 class="title-logo">NOBODY</h1>
+          <div class="title-divider"></div>
+          <div class="title-sub">유니크 해골 전사 vs 인간 모험가 원정대</div>
         </div>
         <div class="title-bottom">
-          <div class="class-picker" id="arpg-class-picker"></div>
-          <button type="button" class="play-cta" id="arpg-start-btn">출격하기</button>
+          <div class="title-key-hint">
+            <span><b>좌클릭</b> 이동 · 타겟 공격 · 파괴</span>
+            <span><b>Q / 우클릭</b> 휠윈드</span>
+            <span><b>W</b> 끌어당기기</span>
+            <span><b>E</b> 돌진 강타</span>
+            <span><b>R</b> 거신화</span>
+            <span><b>D</b> 회복</span>
+            <span><b>F</b> 구르기</span>
+          </div>
+          <button type="button" class="play-cta" id="arpg-start-btn">지하묘역 각성</button>
         </div>
       </section>
 
       <section class="arpg-hud" id="arpg-hud" hidden>
         <div class="hud-tl">
-          <div class="hp-globe" aria-label="체력">
-            <div class="hp-liquid" id="arpg-hp-fill"></div>
-            <span class="hp-value" id="arpg-hp-text">145</span>
+          <div class="room-title" id="arpg-room-title">지하묘역 초입</div>
+          <div class="status-row">
+            <span>금화 <b id="arpg-gold">0</b></span>
+            <span>토벌대 <b id="arpg-parties">0/5</b></span>
           </div>
-          <div class="hud-meta">
-            <div class="zone-label" id="arpg-zone-name">1구역 · 지하묘역</div>
-            <div class="meta-row">
-              <span class="meta-gold">🪙 <b id="arpg-gold">0</b></span>
-              <span class="meta-kills">☠ <b id="arpg-kills">0/26</b></span>
-            </div>
-            <div class="soul-bar" title="영혼 각성 게이지"><div class="soul-fill" id="arpg-soul-fill"></div></div>
+          <div class="status-xp" title="스킬 숙련 영혼"><div class="status-xp-fill" id="arpg-xp-fill"></div></div>
+        </div>
+
+        <div class="target-plate" id="arpg-target-plate" hidden>
+          <div class="target-head">
+            <span class="target-name" id="arpg-target-name"></span>
+            <span class="target-role" id="arpg-target-role"></span>
+          </div>
+          <div class="target-track">
+            <div class="target-fill" id="arpg-target-fill"></div>
+            <span class="target-hp-num" id="arpg-target-hp-num"></span>
           </div>
         </div>
 
         <div class="hud-tr">
-          <canvas class="minimap" id="arpg-minimap" width="78" height="78" aria-label="미니맵"></canvas>
+          <div class="minimap-frame">
+            <canvas class="minimap" id="arpg-minimap" width="96" height="96" aria-label="던전 지도"></canvas>
+          </div>
           <div class="icon-tools">
-            <button type="button" class="tool-btn" id="arpg-mute-btn" aria-label="음소거">🔊</button>
-            <button type="button" class="tool-btn" id="arpg-pause-btn" aria-label="일시정지">❚❚</button>
+            <button type="button" class="tool-btn" id="arpg-mute-btn" aria-label="음소거">${MUTE_ICON_ON}</button>
+            <button type="button" class="tool-btn" id="arpg-reset-btn" aria-label="재시작">${RESET_ICON}</button>
           </div>
         </div>
 
-        <div class="boss-bar" id="arpg-boss-bar" hidden>
-          <div class="boss-name" id="arpg-boss-name"></div>
-          <div class="boss-track"><div class="boss-fill" id="arpg-boss-fill"></div></div>
-        </div>
-
         <div class="zone-banner" id="arpg-banner" hidden></div>
-
+        <div class="colossus-bar" id="arpg-colossus-bar" hidden>
+          <span>거신화 활성</span>
+          <div class="colossus-track"><div class="colossus-fill" id="arpg-colossus-fill"></div></div>
+        </div>
         <div class="loot-pill" id="arpg-loot-pill" hidden></div>
 
         <div class="joy-base" id="arpg-joy-base"><div class="joy-knob" id="arpg-joy-knob"></div></div>
 
         <div class="hud-bottom">
-          <div class="weapon-badge" id="arpg-weapon-pill"></div>
-          <div class="action-dock">
-            <button type="button" class="act-btn dash-btn" id="arpg-dash-btn">
-              <span class="act-icon">💨</span>
-              <span class="act-key">SPACE</span>
-              <span class="act-cd" id="arpg-dash-cd"></span>
-            </button>
-            <button type="button" class="act-btn ult-btn" id="arpg-ult-btn">
-              <span class="act-icon">🔥</span>
-              <span class="act-key">Q</span>
-              <span class="act-cd" id="arpg-ult-cd"></span>
-            </button>
+          <div class="hp-orb-wrap" aria-label="생명력">
+            <div class="hp-orb-glass">
+              <div class="hp-liquid" id="arpg-hp-fill"></div>
+              <div class="hp-orb-shine"></div>
+            </div>
+            <img class="hp-orb-frame" src="/assets/arpg/ui/orb-border.png" alt="" />
+            <div class="hp-orb-text"><span id="arpg-hp-num">230</span><small>HP</small></div>
           </div>
+
+          <div class="skill-dock" id="arpg-skill-dock"></div>
+
+          <div class="weapon-plaque" id="arpg-weapon-plaque"></div>
         </div>
       </section>
 
@@ -424,203 +532,414 @@ export class ArpgGame {
     this.loadingEl = this.uiEl.querySelector('#arpg-loading')!;
     this.titleEl = this.uiEl.querySelector('#arpg-title')!;
     this.hudEl = this.uiEl.querySelector('#arpg-hud')!;
-    this.hpFillEl = this.uiEl.querySelector('#arpg-hp-fill')!;
-    this.hpTextEl = this.uiEl.querySelector('#arpg-hp-text')!;
-    this.soulFillEl = this.uiEl.querySelector('#arpg-soul-fill')!;
-    this.zoneNameEl = this.uiEl.querySelector('#arpg-zone-name')!;
+    this.roomTitleEl = this.uiEl.querySelector('#arpg-room-title')!;
     this.goldEl = this.uiEl.querySelector('#arpg-gold')!;
-    this.killsEl = this.uiEl.querySelector('#arpg-kills')!;
+    this.partyCountEl = this.uiEl.querySelector('#arpg-parties')!;
+    this.xpFillEl = this.uiEl.querySelector('#arpg-xp-fill')!;
+    this.targetPlateEl = this.uiEl.querySelector('#arpg-target-plate')!;
+    this.targetNameEl = this.uiEl.querySelector('#arpg-target-name')!;
+    this.targetRoleEl = this.uiEl.querySelector('#arpg-target-role')!;
+    this.targetFillEl = this.uiEl.querySelector('#arpg-target-fill')!;
+    this.targetHpNumEl = this.uiEl.querySelector('#arpg-target-hp-num')!;
     this.minimapCanvas = this.uiEl.querySelector('#arpg-minimap')!;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
-    this.bossBarEl = this.uiEl.querySelector('#arpg-boss-bar')!;
-    this.bossNameEl = this.uiEl.querySelector('#arpg-boss-name')!;
-    this.bossFillEl = this.uiEl.querySelector('#arpg-boss-fill')!;
-    this.weaponPillEl = this.uiEl.querySelector('#arpg-weapon-pill')!;
-    this.dashBtnEl = this.uiEl.querySelector('#arpg-dash-btn')!;
-    this.dashCdEl = this.uiEl.querySelector('#arpg-dash-cd')!;
-    this.ultBtnEl = this.uiEl.querySelector('#arpg-ult-btn')!;
-    this.ultCdEl = this.uiEl.querySelector('#arpg-ult-cd')!;
+    this.hpFillEl = this.uiEl.querySelector('#arpg-hp-fill')!;
+    this.hpNumEl = this.uiEl.querySelector('#arpg-hp-num')!;
+    this.weaponPlaqueEl = this.uiEl.querySelector('#arpg-weapon-plaque')!;
+    this.colossusBarEl = this.uiEl.querySelector('#arpg-colossus-bar')!;
+    this.colossusFillEl = this.uiEl.querySelector('#arpg-colossus-fill')!;
     this.lootPillEl = this.uiEl.querySelector('#arpg-loot-pill')!;
-    this.modalEl = this.uiEl.querySelector('#arpg-modal')!;
     this.bannerEl = this.uiEl.querySelector('#arpg-banner')!;
+    this.modalEl = this.uiEl.querySelector('#arpg-modal')!;
     this.muteBtnEl = this.uiEl.querySelector('#arpg-mute-btn')!;
 
-    // Populate 3 Skeleton Class Cards on Title
-    const picker = this.uiEl.querySelector('#arpg-class-picker')!;
-    for (const id of ['warrior', 'mage', 'archer'] as HeroClassId[]) {
-      const def = HERO_CLASSES[id];
+    // Populate Forged Gothic Skill Slots: [LMB] | [Q/RMB] [W] [E] [R] | [D] [F]
+    const dock = this.uiEl.querySelector('#arpg-skill-dock')!;
+
+    // Basic Attack LMB Slot (works as tap/hold attack button on mobile too!)
+    const lmbCell = document.createElement('div');
+    lmbCell.className = 'skill-cell';
+    const lmbBtn = document.createElement('button');
+    lmbBtn.type = 'button';
+    lmbBtn.className = 'skill-slot';
+    lmbBtn.title = '기본 3연타 검격 (좌클릭)';
+    lmbBtn.style.setProperty('--slot-col', '#e8dfd0');
+    lmbBtn.innerHTML = `${SKILL_ICONS.LMB}<span class="slot-key">LMB</span>`;
+    lmbBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.audio.ensureUnlocked();
+      this.triggerBasicAttackButton();
+    });
+    lmbCell.appendChild(lmbBtn);
+    dock.appendChild(lmbCell);
+
+    const sep1 = document.createElement('div');
+    sep1.className = 'dock-sep';
+    dock.appendChild(sep1);
+
+    const buildSlot = (key: SkillSlotKey) => {
+      const spec = SKILL_SPECS[key];
+      const cell = document.createElement('div');
+      cell.className = 'skill-cell';
+
+      if (spec.maxRank > 1) {
+        const upBtn = document.createElement('button');
+        upBtn.type = 'button';
+        upBtn.className = 'rank-up-btn';
+        upBtn.textContent = '+';
+        upBtn.title = `${spec.name} 강화`;
+        upBtn.hidden = true;
+        upBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.upgradeSkill(key);
+        });
+        cell.appendChild(upBtn);
+        this.rankUpBtns.set(key, upBtn);
+      }
+
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'class-card';
-      btn.dataset.classId = id;
-      btn.style.setProperty('--cls-accent', def.accentHex);
-      btn.innerHTML = `<strong>${def.name}</strong><span>${def.subtitle}</span>`;
-      btn.addEventListener('click', () => this.selectTitleClass(id));
-      picker.appendChild(btn);
-    }
+      btn.className = 'skill-slot';
+      btn.id = `arpg-slot-${key}`;
+      btn.title = `${spec.name} — ${spec.subtitle}`;
+      btn.style.setProperty('--slot-col', spec.accentHex);
+      btn.innerHTML = `
+        ${SKILL_ICONS[key]}
+        <span class="slot-key">${key}</span>
+        ${key === 'Q' ? '<span class="slot-subkey">RMB</span>' : ''}
+        <span class="slot-cd-mask"></span>
+        <span class="slot-cd-text"></span>
+        ${spec.maxRank > 1 ? '<span class="slot-pips"></span>' : ''}
+      `;
+
+      if (key === 'Q') {
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.audio.ensureUnlocked();
+          this.qKeyDown = true;
+        });
+        const stopQ = () => {
+          this.qKeyDown = false;
+        };
+        btn.addEventListener('pointerup', stopQ);
+        btn.addEventListener('pointerleave', stopQ);
+        btn.addEventListener('pointercancel', stopQ);
+      } else {
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.audio.ensureUnlocked();
+          this.castSkill(key);
+        });
+      }
+
+      cell.appendChild(btn);
+      dock.appendChild(cell);
+
+      this.slotButtons.set(key, btn);
+      this.slotMasks.set(key, btn.querySelector('.slot-cd-mask')!);
+      this.slotCdTexts.set(key, btn.querySelector('.slot-cd-text')!);
+      const pips = btn.querySelector<HTMLElement>('.slot-pips');
+      if (pips) this.slotPips.set(key, pips);
+    };
+
+    for (const k of ['Q', 'W', 'E', 'R'] as SkillSlotKey[]) buildSlot(k);
+    const sep2 = document.createElement('div');
+    sep2.className = 'dock-sep';
+    dock.appendChild(sep2);
+    for (const k of ['D', 'F'] as SkillSlotKey[]) buildSlot(k);
 
     this.uiEl.querySelector('#arpg-start-btn')!.addEventListener('click', () => {
       this.audio.ensureUnlocked();
+      this.audio.playUiClick();
       void this.startNewRun();
     });
-    this.dashBtnEl.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.tryDash();
-    });
-    this.ultBtnEl.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.tryUltimate();
-    });
+
     this.muteBtnEl.addEventListener('click', () => {
-      const muted = this.audio.toggleMute();
-      this.muteBtnEl.textContent = muted ? '🔇' : '🔊';
-    });
-    this.uiEl.querySelector('#arpg-pause-btn')!.addEventListener('click', () => this.togglePause());
-  }
-
-  private showTitle(): void {
-    this.mode = 'title';
-    this.titleEl.hidden = false;
-    this.hudEl.hidden = true;
-    this.modalEl.hidden = true;
-    this.clearCombatEntities();
-    this.selectTitleClass(this.selectedClass);
-  }
-
-  private selectTitleClass(classId: HeroClassId): void {
-    this.selectedClass = classId;
-    this.titleEl.querySelectorAll<HTMLButtonElement>('.class-card').forEach((btn) => {
-      btn.setAttribute('aria-pressed', String(btn.dataset.classId === classId));
+      const m = this.audio.toggleMute();
+      this.muteBtnEl.innerHTML = m ? MUTE_ICON_OFF : MUTE_ICON_ON;
     });
 
-    if (this.titlePreviewActor) {
-      this.scene.remove(this.titlePreviewActor.root);
-      this.titlePreviewActor = null;
+    this.uiEl.querySelector('#arpg-reset-btn')!.addEventListener('click', () => {
+      this.audio.playUiClick();
+      void this.startNewRun();
+    });
+  }
+
+  private bindControls(): void {
+    const canvas = this.renderer.domElement;
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      this.updateCursorRaycast(e.clientX, e.clientY);
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (this.mode !== 'play' || e.pointerType === 'touch') return;
+      this.audio.ensureUnlocked();
+      this.updateCursorRaycast(e.clientX, e.clientY);
+
+      if (e.button === 0) {
+        this.lmbDown = true;
+        this.handleLeftClickAction();
+      } else if (e.button === 2) {
+        // Right-Click Hold = Channeling Q (Bone Whirlwind)!
+        this.rmbDown = true;
+        this.clickTarget = null;
+      }
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (e.button === 0) this.lmbDown = false;
+      if (e.button === 2) this.rmbDown = false;
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (this.mode !== 'play') return;
+      this.audio.ensureUnlocked();
+      if (e.code === 'KeyQ') {
+        this.qKeyDown = true;
+      } else if (e.code === 'KeyW' && !e.repeat) {
+        this.castSkill('W');
+      } else if (e.code === 'KeyE' && !e.repeat) {
+        this.castSkill('E');
+      } else if (e.code === 'KeyR' && !e.repeat) {
+        this.castSkill('R');
+      } else if (e.code === 'KeyD' && !e.repeat) {
+        this.castSkill('D');
+      } else if (e.code === 'KeyF' && !e.repeat) {
+        this.castSkill('F');
+      } else if (e.code === 'KeyG' || e.code === 'Space') {
+        if (this.nearbyLoot) this.equipLoot(this.nearbyLoot);
+      } else if (e.code === 'Digit1') {
+        this.upgradeSkill('Q');
+      } else if (e.code === 'Digit2') {
+        this.upgradeSkill('W');
+      } else if (e.code === 'Digit3') {
+        this.upgradeSkill('E');
+      } else if (e.code === 'Digit4') {
+        this.upgradeSkill('R');
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyQ') this.qKeyDown = false;
+    });
+  }
+
+  private updateCursorRaycast(clientX: number, clientY: number): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    const floorHits = this.raycaster.intersectObject(this.world.floorClickPlane);
+    if (floorHits.length > 0) {
+      this.cursorWorldX = floorHits[0].point.x;
+      this.cursorWorldZ = floorHits[0].point.z;
+      this.cursorValid = true;
     }
 
-    const def = HERO_CLASSES[classId];
-    const paletteMap: Record<HeroClassId, string> = {
-      warrior: 'skel_warrior',
-      mage: 'skel_mage',
-      archer: 'skel_archer',
-    };
-    const actor = this.assets.spawnActor({
-      model: def.model,
-      paletteId: paletteMap[classId],
-      scale: 1.38,
-      eyeGlowHex: def.eyeColor,
-      rightWeapon: def.starterWeapon.rightAsset,
-      leftWeapon: def.starterWeapon.leftAsset,
-      castShadow: true,
-    });
-    const sp = this.world.layout.spawnPoint;
-    actor.root.position.set(sp.x, 0, sp.z);
-    actor.play('taunt', { loop: false, fade: 0 });
-    this.scene.add(actor.root);
-    this.titlePreviewActor = actor;
-    this.camX = sp.x;
-    this.camZ = sp.z;
-    this.camZoom = 0.72;
-    this.updateCameraProjection();
+    // Crisp hover detection against living human adventurers & clickable destructibles
+    this.hoveredEnemyId = null;
+    this.hoveredDestructId = null;
+    if (!this.cursorValid) return;
+
+    let bestDist = 1.45;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.x - this.cursorWorldX, e.z - this.cursorWorldZ);
+      if (d < e.archetype.radius + 0.85 && d < bestDist) {
+        bestDist = d;
+        this.hoveredEnemyId = e.id;
+      }
+    }
+    if (this.hoveredEnemyId === null) {
+      let bestD = 1.35;
+      for (const d of this.world.destructibles) {
+        if (!d.alive) continue;
+        const dist = Math.hypot(d.x - this.cursorWorldX, d.z - this.cursorWorldZ);
+        if (dist < d.radius + 0.72 && dist < bestD) {
+          bestD = dist;
+          this.hoveredDestructId = d.id;
+        }
+      }
+    }
   }
 
+  private handleLeftClickAction(): void {
+    if (!this.cursorValid) return;
+    if (this.hoveredEnemyId !== null) {
+      this.clickTarget = { kind: 'enemy', id: this.hoveredEnemyId };
+      return;
+    }
+    if (this.hoveredDestructId !== null) {
+      this.clickTarget = { kind: 'destruct', id: this.hoveredDestructId };
+      return;
+    }
+    // Check if clicking near a dropped loot weapon to pick up!
+    for (const l of this.loots) {
+      if (Math.hypot(l.x - this.cursorWorldX, l.z - this.cursorWorldZ) < 1.3) {
+        if (Math.hypot(l.x - this.heroX, l.z - this.heroZ) < 3.2) {
+          this.equipLoot(l);
+          return;
+        }
+      }
+    }
+    this.clickTarget = { kind: 'point', x: this.cursorWorldX, z: this.cursorWorldZ };
+    this.vfx.spawnSprite({
+      tile: VFX_TILE.CIRCLE_02,
+      x: this.cursorWorldX,
+      y: 0.08,
+      z: this.cursorWorldZ,
+      color: 0xd9b366,
+      startScale: 0.35,
+      endScale: 1.05,
+      life: 0.25,
+      flat: true,
+    });
+  }
+
+  private triggerBasicAttackButton(): void {
+    // Mobile/button basic attack: target nearest enemy or destructible in melee/aggro range
+    const nearEnemy = this.findNearestEnemy(6.5);
+    if (nearEnemy) {
+      this.clickTarget = { kind: 'enemy', id: nearEnemy.id };
+      return;
+    }
+    const nearDestruct = this.findNearestDestructible(4.5);
+    if (nearDestruct) {
+      this.clickTarget = { kind: 'destruct', id: nearDestruct.id };
+      return;
+    }
+    // Free swing forward!
+    this.beginMeleeSwing(this.heroFacing, null, null);
+  }
+
+  // =========================================================================
+  // Run Initialization & Handcrafted Human Adventurer Party Spawning
+  // =========================================================================
   private async startNewRun(): Promise<void> {
-    if (this.titlePreviewActor) {
-      this.scene.remove(this.titlePreviewActor.root);
-      this.titlePreviewActor = null;
-    }
+    this.clearEntities();
     this.titleEl.hidden = true;
     this.modalEl.hidden = true;
     this.hudEl.hidden = false;
-    this.audio.startBgm();
+    this.audio.startAmbience();
 
-    const def = HERO_CLASSES[this.selectedClass];
-    const params = new URLSearchParams(window.location.search);
-    const qZone = params.get('zone') as ZoneId | null;
-    const startZone: ZoneId = qZone && ZONE_ORDER.includes(qZone) ? qZone : 'crypt';
-    this.zoneIndex = ZONE_ORDER.indexOf(startZone);
-    this.zoneSeed = Math.floor(Date.now() % 100000);
-    this.elapsed = 0;
-    this.heroMaxHp = def.maxHp;
-    this.heroHp = def.maxHp;
-    this.heroGold = 0;
-    this.heroKills = 0;
-    this.heroSouls = 0;
-    this.nextUpgradeSouls = 70;
-    this.heroWeapon = { ...def.starterWeapon };
-    this.skillRanks.clear();
-    this.dashCooldown = 0;
-    this.ultCooldown = 0;
-    this.ultActiveTimer = 0;
-    this.frenzyTimer = 0;
+    const map = buildCatacombMap(2026);
+    await this.world.loadMap(map);
 
-    await this.enterZone(ZONE_ORDER[this.zoneIndex]);
-    this.mode = 'play';
-  }
-
-  private async enterZone(zoneId: ZoneId): Promise<void> {
-    this.clearCombatEntities();
-    const layout = generateZoneLayout(zoneId, this.zoneSeed + this.zoneIndex * 77);
-    await this.world.loadZone(layout);
-    this.applyZoneAtmosphere(zoneId);
-
-    // Spawn Hero Skeleton
-    const def = HERO_CLASSES[this.selectedClass];
-    const paletteMap: Record<HeroClassId, string> = {
-      warrior: 'skel_warrior',
-      mage: 'skel_mage',
-      archer: 'skel_archer',
-    };
     this.heroActor = this.assets.spawnActor({
-      model: def.model,
-      paletteId: paletteMap[this.selectedClass],
+      model: 'Skeleton_Warrior',
+      paletteId: 'skel_warrior',
       scale: 1.0,
-      eyeGlowHex: def.eyeColor,
-      rightWeapon: this.heroWeapon.rightAsset,
-      leftWeapon: this.heroWeapon.leftAsset,
+      eyeGlowHex: 0xff6230,
+      rightWeapon: HERO_STARTER_WEAPON.rightAsset,
+      leftWeapon: HERO_STARTER_WEAPON.leftAsset,
       castShadow: true,
+      uniqueMaterial: true,
     });
-    this.heroX = layout.spawnPoint.x;
-    this.heroZ = layout.spawnPoint.z;
+    this.heroX = map.spawnPoint.x;
+    this.heroZ = map.spawnPoint.z;
     this.heroFacing = Math.PI * 0.75;
     this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
     this.heroActor.root.rotation.y = this.heroFacing;
-    this.heroActor.play('awaken', { loop: false, fade: 0 });
+    this.heroActor.play('awaken', { loop: false, fade: 0, speed: 1.35 });
     this.scene.add(this.heroActor.root);
+
+    this.heroMaxHp = HERO_BASE_STATS.maxHp;
+    this.heroHp = this.heroMaxHp;
+    this.heroGold = 0;
+    this.heroXp = 0;
+    this.nextSkillPointXp = 85;
+    this.unspentSkillPoints = 0;
+    this.heroWeapon = { ...HERO_STARTER_WEAPON };
+    this.defeatedParties.clear();
+    this.visitedCells.clear();
+
+    this.skillRanks = { Q: 1, W: 1, E: 1, R: 1, D: 1, F: 1 };
+    this.cooldowns = { Q: 0, W: 0, E: 0, R: 0, D: 0, F: 0 };
+    this.swing.active = false;
+    this.chargeState.active = false;
+    this.rollState.active = false;
+    this.isChannelingWhirlwind = false;
+    this.colossusTimer = 0;
+    this.colossusVisualRatio = 0;
+    this.clickTarget = null;
+    this.hurtGrace = 0;
+    this.elapsed = 0;
+
+    // Spawn all 5 handcrafted Human Adventurer Parties in their respective chambers!
+    for (const party of map.parties) {
+      for (const m of party.members) {
+        const arch = ENEMY_ARCHETYPES[m.archetypeId];
+        if (!arch) continue;
+        const pos = resolveMapCollision(party.homeX + m.offsetX, party.homeZ + m.offsetZ, arch.radius, map);
+        const actor = this.assets.spawnActor({
+          model: arch.model,
+          paletteId: arch.paletteId,
+          scale: arch.scale,
+          hideParts: arch.hideParts,
+          rightWeapon: arch.rightWeapon,
+          leftWeapon: arch.leftWeapon,
+          castShadow: true,
+        });
+        actor.root.position.set(pos.x, 0, pos.z);
+        actor.root.rotation.y = m.facing;
+        actor.play('idle', { loop: true, fade: 0 });
+        this.scene.add(actor.root);
+
+        this.enemies.push({
+          id: this.nextEntityId++,
+          partyId: party.id,
+          partyName: party.name,
+          homeX: party.homeX,
+          homeZ: party.homeZ,
+          aggroRadius: party.aggroRadius,
+          leashRadius: party.leashRadius,
+          aggroed: false,
+          archetype: arch,
+          actor,
+          x: pos.x,
+          z: pos.z,
+          vx: 0,
+          vz: 0,
+          facing: m.facing,
+          hp: arch.maxHp,
+          maxHp: arch.maxHp,
+          attackTimer: 0.6 + Math.random() * 0.7,
+          staggerTimer: 0,
+          stunTimer: 0,
+          slowTimer: 0,
+          hitstopTimer: 0,
+          pendingCast: null,
+          dead: false,
+          deathTimer: 0,
+        });
+      }
+    }
 
     this.camX = this.heroX;
     this.camZ = this.heroZ;
     this.camZoom = 1.0;
     this.updateCameraProjection();
 
-    this.zoneKills = 0;
-    this.bossSpawned = false;
-    this.bossSlain = false;
-    this.activeBoss = null;
-    this.encounterTriggered.clear();
-    this.bossBarEl.hidden = true;
-
-    const zDef = ZONES[zoneId];
-    this.zoneNameEl.textContent = zDef.name;
-    this.showBanner(zDef.name, zDef.subtitle);
-    this.updateWeaponPill();
-    this.syncHud();
-
-    // Immediately spawn a welcome skirmish pack just up the path so action begins within 2 seconds!
-    this.spawnPack(this.heroX + 7.5, this.heroZ - 5.5, 4, false);
+    this.updateWeaponPlaque();
+    this.refreshSkillPips();
+    this.showBanner('잊혀진 지하묘역', '침입한 인간 모험가 원정대를 처단하라');
+    this.mode = 'play';
   }
 
-  private clearCombatEntities(): void {
+  private clearEntities(): void {
     if (this.heroActor) {
       this.scene.remove(this.heroActor.root);
       this.heroActor = null;
     }
-    for (const e of this.enemies) {
-      this.scene.remove(e.actor.root);
-      if (e.auraMesh) this.scene.remove(e.auraMesh);
-    }
+    for (const e of this.enemies) this.scene.remove(e.actor.root);
     this.enemies = [];
     for (const p of this.projectiles) this.scene.remove(p.mesh);
     this.projectiles = [];
@@ -631,362 +950,394 @@ export class ArpgGame {
     this.loots = [];
     this.nearbyLoot = null;
     this.lootPillEl.hidden = true;
+    this.targetPlateEl.hidden = true;
+    this.vfx.clearBladeTrail();
+    this.floatingText.reset();
   }
 
-  private showBanner(title: string, sub: string): void {
-    this.bannerEl.innerHTML = `<strong>${title}</strong><span>${sub}</span>`;
-    this.bannerEl.hidden = false;
-    this.bannerTimer = 2.6;
+  // =========================================================================
+  // Frame-Synced 3-Hit Melee Combo & Q/W/E/R/D/F Skills
+  // =========================================================================
+  private getEffectiveDamage(): number {
+    const colossusMult = this.colossusTimer > 0 ? 1.55 + (this.skillRanks.R - 1) * 0.15 : 1.0;
+    return this.heroWeapon.damage * colossusMult;
   }
 
-  private togglePause(): void {
-    if (this.mode === 'play') {
-      this.mode = 'pause';
-      this.modalEl.hidden = false;
-      this.modalEl.innerHTML = `
-        <div class="modal-box">
-          <h2>일시 정지</h2>
-          <div class="modal-actions">
-            <button type="button" class="play-cta" id="arpg-resume">계속하기</button>
-            <button type="button" class="ghost-btn" id="arpg-to-title">타이틀로</button>
-          </div>
-        </div>`;
-      this.modalEl.querySelector('#arpg-resume')!.addEventListener('click', () => this.togglePause());
-      this.modalEl.querySelector('#arpg-to-title')!.addEventListener('click', () => this.showTitle());
-    } else if (this.mode === 'pause') {
-      this.mode = 'play';
-      this.modalEl.hidden = true;
-    }
+  private getEffectiveRange(): number {
+    return this.heroWeapon.range * (this.colossusTimer > 0 ? 1.35 : 1.0);
   }
 
-  // --- COMBAT ACTIONS ---
+  private beginMeleeSwing(facing: number, targetEnemyId: number | null, targetDestructId: number | null): void {
+    if (!this.heroActor || this.swing.active || this.rollState.active || this.chargeState.active) return;
 
-  private getRank(id: string): number {
-    return this.skillRanks.get(id) ?? 0;
-  }
+    const speedMult = this.colossusTimer > 0 ? 1.25 : 1.0;
+    const step = this.comboStep;
+    this.comboStep = (this.comboStep + 1) % 3;
+    this.comboResetTimer = 1.45;
 
-  /** Rotates screen-space WASD/joystick vector 45° into Diablo isometric world XZ! */
-  private getWorldMoveInput(): { x: number; z: number } {
-    const raw = this.input.getMoveVector();
-    const s = Math.SQRT1_2;
-    return {
-      x: (raw.x + raw.z) * s,
-      z: (-raw.x + raw.z) * s,
+    const clip: AnimKey = step === 0 ? 'slash_diag' : step === 1 ? 'slash_horiz' : 'chop_jump';
+    const impactTime = (step === 2 ? 0.25 : 0.15) / speedMult;
+    const totalTime = (step === 2 ? 0.64 : 0.48) / speedMult;
+    const animSpeed = (step === 2 ? 1.42 : 1.48) * speedMult;
+
+    this.heroFacing = facing;
+    this.heroActor.play(clip, { loop: false, fade: 0.05, speed: animSpeed, force: true });
+    this.audio.playSwordSwing(step, step === 2);
+
+    this.swing = {
+      active: true,
+      step,
+      elapsed: 0,
+      impactTime,
+      totalTime,
+      impactFired: false,
+      facing,
+      lungeSpeed: step === 2 ? 3.4 : 2.1,
+      targetEnemyId,
+      targetDestructId,
     };
+    this.attackCooldown = Math.max(totalTime, this.heroWeapon.attackInterval / speedMult);
+    this.vfx.clearBladeTrail();
   }
 
-  private tryDash(): void {
-    if (this.mode !== 'play' || this.dashCooldown > 0 || !this.heroActor) return;
-    const def = HERO_CLASSES[this.selectedClass];
-    this.dashCooldown = def.dashCooldown;
-    this.dashTimer = 0.24;
-    this.hurtGrace = Math.max(this.hurtGrace, 0.34);
+  private resolveMeleeImpact(): void {
+    const isFinisher = this.swing.step === 2;
+    const range = this.getEffectiveRange() + (isFinisher ? 0.45 : 0);
+    const arcHalf = isFinisher ? 1.35 : 1.15;
+    const fx = Math.sin(this.swing.facing);
+    const fz = Math.cos(this.swing.facing);
+    const elemColor = this.weaponElementColor();
 
-    const move = this.getWorldMoveInput();
-    if (Math.hypot(move.x, move.z) > 0.1) {
-      const len = Math.hypot(move.x, move.z);
-      this.dashDirX = move.x / len;
-      this.dashDirZ = move.z / len;
-      this.heroFacing = Math.atan2(this.dashDirX, this.dashDirZ);
-    } else {
-      this.dashDirX = Math.sin(this.heroFacing);
-      this.dashDirZ = Math.cos(this.heroFacing);
+    this.vfx.emitSlashBurst(this.heroX, this.heroZ, this.swing.facing, elemColor, isFinisher ? 3.8 : 3.0);
+
+    let hitAny = false;
+    let hadCrit = false;
+
+    // 1. Cleave enemies in weapon swing cone (always includes explicitly clicked enemy if close!)
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const dx = e.x - this.heroX;
+      const dz = e.z - this.heroZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > range + e.archetype.radius) continue;
+
+      const isExplicit = e.id === this.swing.targetEnemyId;
+      const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
+      if (!isExplicit && dot < Math.cos(arcHalf) && dist > 1.2) continue;
+
+      const isCrit = Math.random() < this.heroWeapon.critChance;
+      const dmg = Math.round(this.getEffectiveDamage() * (isFinisher ? 1.55 : 1.0) * (isCrit ? 1.75 : 1.0));
+      this.damageEnemy(e, dmg, {
+        crit: isCrit,
+        finisher: isFinisher,
+        knockback: isFinisher ? 9.5 : 5.2,
+        stagger: isFinisher ? 0.42 : 0.25,
+        color: elemColor,
+      });
+      hitAny = true;
+      if (isCrit) hadCrit = true;
     }
 
-    this.audio.playDash();
-    this.heroActor.play('dodge', { loop: false, fade: 0.05, speed: 1.5, force: true });
-    this.vfx.spawnSprite({
-      tile: VFX_TILE.DUST,
-      x: this.heroX,
-      y: 0.5,
-      z: this.heroZ,
-      color: 0xc2d8ee,
-      startScale: 1.1,
-      endScale: 2.3,
-      life: 0.34,
-      additive: false,
-    });
+    // 2. Smash destructibles in weapon swing cone (or explicitly clicked destructible!)
+    for (const d of this.world.destructibles) {
+      if (!d.alive) continue;
+      const dx = d.x - this.heroX;
+      const dz = d.z - this.heroZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > range + d.radius + 0.25) continue;
+      const isExplicit = d.id === this.swing.targetDestructId;
+      const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
+      if (!isExplicit && dot < Math.cos(arcHalf) && dist > 1.1) continue;
 
-    // Class-specific Dash Proc!
-    if (this.selectedClass === 'mage') {
-      // Phantom Blink leaves a Frost Nova at departure!
-      this.vfx.emitNova(this.heroX, this.heroZ, 3.2, 0x70dcff, 0xffffff);
-      this.audio.playMagicCast('frost');
+      this.hitDestructible(d, Math.round(this.getEffectiveDamage() * (isFinisher ? 1.4 : 1.0)));
+      hitAny = true;
+    }
+
+    if (hitAny) {
+      // Selective Hit-Stop & Directional Camera Punch!
+      this.heroHitstopTimer = isFinisher || hadCrit ? 0.068 : 0.038;
+      this.addCameraPunch(fx * (isFinisher ? 0.48 : 0.28), fz * (isFinisher ? 0.48 : 0.28), isFinisher || hadCrit ? 0.44 : 0.24);
+      if (isFinisher) {
+        this.vfx.emitNova(this.heroX + fx * 1.4, this.heroZ + fz * 1.4, 2.3, elemColor, 0xfff0c0);
+      }
+    }
+  }
+
+  private getAimAngle(): number {
+    if (this.cursorValid) {
+      const dx = this.cursorWorldX - this.heroX;
+      const dz = this.cursorWorldZ - this.heroZ;
+      if (Math.hypot(dx, dz) > 0.2) return Math.atan2(dx, dz);
+    }
+    return this.heroFacing;
+  }
+
+  private castSkill(key: SkillSlotKey): void {
+    if (this.mode !== 'play' || !this.heroActor) return;
+    if (this.cooldowns[key] > 0) return;
+
+    const spec = SKILL_SPECS[key];
+
+    if (key === 'W') {
+      // W: 망자의 손아귀 (Instant Single-Cast Pull Vortex!)
+      this.cooldowns.W = spec.cooldown;
+      const rank = this.skillRanks.W;
+      const pullRadius = 6.6 + (rank - 1) * 0.65;
+      const pullDmg = Math.round(this.getEffectiveDamage() * (0.55 + rank * 0.14));
+
+      this.swing.active = false;
+      this.heroActor.play('magic_cast', { loop: false, fade: 0.06, speed: 1.55, force: true });
+      this.audio.playGravePull();
+      this.vfx.emitPullVortex(this.heroX, this.heroZ, pullRadius);
+      this.addCameraPunch(0, 0, 0.32);
+      this.spawnLabel('망자의 손아귀!', this.heroX, 2.4, this.heroZ, '#c49aff', 1.15);
+
       for (const e of this.enemies) {
         if (e.dead) continue;
-        if (Math.hypot(e.x - this.heroX, e.z - this.heroZ) <= 3.4 + e.archetype.radius) {
-          e.slowTimer = 2.4;
-          this.damageEnemy(e, this.heroWeapon.damage * 0.9, false, 0x70dcff, 4.5);
+        const dx = this.heroX - e.x;
+        const dz = this.heroZ - e.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= pullRadius) {
+          this.alertParty(e.partyId);
+          // Pull non-boss adventurers right into melee cleave range!
+          const pullStrength = e.archetype.isBoss ? 6.5 : 17.5;
+          const len = Math.max(0.01, dist);
+          e.vx = (dx / len) * pullStrength;
+          e.vz = (dz / len) * pullStrength;
+          e.slowTimer = Math.max(e.slowTimer, 1.6);
+          e.pendingCast = null; // Interrupts Healer & Mage casts!
+          this.vfx.emitLightningRibbon(this.heroX, 1.1, this.heroZ, e.x, 1.1, e.z, 0xb278ff, 0.24);
+          this.damageEnemy(e, pullDmg, { crit: false, knockback: 0, stagger: 0.45, color: 0xb278ff });
         }
       }
-    } else if (this.selectedClass === 'archer') {
-      // Tumble Volley fires 3 guaranteed-crit arrows at nearest threat!
-      const target = this.findNearestEnemy(11);
-      const aim = target
-        ? Math.atan2(target.x - this.heroX, target.z - this.heroZ)
-        : this.heroFacing + Math.PI;
-      for (const spread of [-0.24, 0, 0.24]) {
-        this.spawnPlayerProjectile(aim + spread, this.heroWeapon.damage * 0.95, true, 14.5, 2, 0x98ff55);
+      return;
+    }
+
+    if (key === 'E') {
+      // E: 해골 돌진 강타 (Charge Forward -> Heavy Impact Slam!)
+      this.cooldowns.E = spec.cooldown;
+      const ang = this.getAimAngle();
+      this.heroFacing = ang;
+      this.swing.active = false;
+      this.rollState.active = false;
+      this.clickTarget = null;
+      this.chargeState = {
+        active: true,
+        timer: 0.34,
+        dirX: Math.sin(ang),
+        dirZ: Math.cos(ang),
+      };
+      this.hurtGrace = Math.max(this.hurtGrace, 0.38);
+      this.heroActor.play('block', { loop: false, fade: 0.05, speed: 1.5, force: true });
+      this.audio.playChargeLaunch();
+      this.spawnLabel('해골 돌진!', this.heroX, 2.3, this.heroZ, '#f0be58', 1.1);
+      return;
+    }
+
+    if (key === 'R') {
+      // R: 거신화 (Grow larger + Crimson-Gold Shift + Crackling Lightning + All Stats Boost!)
+      this.cooldowns.R = spec.cooldown;
+      this.colossusDuration = 10.0 + (this.skillRanks.R - 1) * 2.0;
+      this.colossusTimer = this.colossusDuration;
+      this.colossusBoltTimer = 0;
+      this.colossusZapTimer = 0.35;
+
+      this.heroActor.play('taunt', { loop: false, fade: 0.06, speed: 1.35, force: true });
+      this.audio.playColossusActivate();
+      this.vfx.emitNova(this.heroX, this.heroZ, 4.2, 0x63e6ff, 0xffe48a);
+      for (let i = 0; i < 6; i++) this.vfx.emitColossusAuraBolt(this.heroX, this.heroZ);
+      this.addCameraPunch(0, 0, 0.62);
+      this.spawnLabel('거신화 각성!!', this.heroX, 2.9, this.heroZ, '#78eeff', 1.38);
+      return;
+    }
+
+    if (key === 'D') {
+      // D: 영혼 회복 (Health Recovery Potion)
+      this.cooldowns.D = spec.cooldown;
+      const healAmt = Math.round(this.heroMaxHp * 0.42);
+      this.heroHp = Math.min(this.heroMaxHp, this.heroHp + healAmt);
+      this.audio.playPotionHeal();
+      this.vfx.emitNova(this.heroX, this.heroZ, 2.1, 0x52d67a, 0xd8ffe6);
+      this.spawnLabel(`+${healAmt} HP`, this.heroX, 2.2, this.heroZ, '#6dff9e', 1.18);
+      return;
+    }
+
+    if (key === 'F') {
+      // F: 진짜 360° 구르기 (True Forward Somersault Combat Roll!)
+      if (this.rollState.active || this.chargeState.active) return;
+      this.cooldowns.F = spec.cooldown;
+      this.swing.active = false;
+      this.clickTarget = null;
+      this.vfx.clearBladeTrail();
+
+      // Roll toward WASD/joystick if held, else toward mouse cursor!
+      const move = this.getWorldMoveInput();
+      let ang = this.getAimAngle();
+      if (move.mag > 0.15) {
+        ang = Math.atan2(move.x, move.z);
       }
-      this.audio.playBowShot();
+      this.heroFacing = ang;
+      this.rollState = {
+        active: true,
+        elapsed: 0,
+        duration: 0.38,
+        dirX: Math.sin(ang),
+        dirZ: Math.cos(ang),
+        dustTimer: 0,
+      };
+      this.hurtGrace = Math.max(this.hurtGrace, 0.32); // Clean i-frames through telegraphs!
+      this.heroActor.play('crouch', { loop: false, fade: 0.04, speed: 1.6, force: true });
+      this.audio.playRoll();
+      this.vfx.emitRollDust(this.heroX, this.heroZ);
     }
   }
 
-  private tryUltimate(): void {
-    if (this.mode !== 'play' || this.ultCooldown > 0 || !this.heroActor) return;
-    const def = HERO_CLASSES[this.selectedClass];
-    this.ultCooldown = def.ultCooldown;
-    this.ultActiveTimer = this.selectedClass === 'warrior' ? 2.6 : this.selectedClass === 'archer' ? 2.2 : 1.8;
-    this.ultTickTimer = 0;
-    this.audio.playUlt();
-    this.addTrauma(0.38);
+  private detonateChargeSlam(): void {
+    this.chargeState.active = false;
+    const rank = this.skillRanks.E;
+    const radius = 3.2 + (rank - 1) * 0.3;
+    const dmg = Math.round(this.getEffectiveDamage() * (1.55 + rank * 0.25));
 
-    if (this.selectedClass === 'warrior') {
-      this.heroActor.play('melee_spin', { loop: true, fade: 0.08, speed: 1.8, force: true });
-      this.spawnLabel('해골 휠윈드!!', this.heroX, 2.4, this.heroZ, '#ff8844', 1.25);
-    } else if (this.selectedClass === 'mage') {
-      this.heroActor.play('magic_cast', { loop: false, fade: 0.08, speed: 1.3, force: true });
-      this.spawnLabel('영혼 유성우!!', this.heroX, 2.4, this.heroZ, '#d68cff', 1.25);
-    } else {
-      this.heroActor.play('bow_shoot', { loop: true, fade: 0.08, speed: 1.8, force: true });
-      this.spawnLabel('화살 폭풍!!', this.heroX, 2.4, this.heroZ, '#96ff5e', 1.25);
-    }
-  }
+    this.audio.playChargeSlam();
+    this.vfx.emitChargeSlam(this.heroX, this.heroZ, radius);
+    this.addCameraPunch(this.chargeState.dirX * 0.65, this.chargeState.dirZ * 0.65, 0.68);
+    this.heroHitstopTimer = 0.072;
 
-  private performAutoAttack(target: ActiveEnemy): void {
-    if (!this.heroActor) return;
-    const def = HERO_CLASSES[this.selectedClass];
-    const angle = Math.atan2(target.x - this.heroX, target.z - this.heroZ);
-    this.heroFacing = angle;
-
-    const critChance = this.heroWeapon.critChance + this.getRank('brutal_crit') * 0.10;
-    const isCrit = Math.random() < critChance;
-    const critMult = isCrit ? 1.85 + this.getRank('brutal_crit') * 0.35 : 1.0;
-    const baseDmg = Math.round(this.heroWeapon.damage * critMult);
-    const elemColor = this.elementColor(this.heroWeapon.element, def.eyeColor);
-
-    this.comboStep = (this.comboStep + 1) % 3;
-
-    if (this.selectedClass === 'warrior') {
-      const cleaveRank = this.getRank('warrior_cleave');
-      const range = (def.attackRange + this.heroWeapon.rangeBonus) * (1 + cleaveRank * 0.24);
-      const isFinisher = this.comboStep === 0;
-      const isFullSpin = isFinisher && cleaveRank > 0;
-
-      this.heroActor.play(isFullSpin ? 'melee_spin' : isFinisher ? 'melee_chop' : 'melee_slash', {
-        loop: false,
-        fade: 0.06,
-        speed: 1.55,
-        force: true,
-      });
-      this.audio.playSwordSlash(isFinisher);
-      this.vfx.emitSlashArc(this.heroX, this.heroZ, angle, range, isFinisher ? 0xffa642 : elemColor);
-      if (isFullSpin) {
-        this.vfx.spawnSprite({
-          tile: VFX_TILE.TWIRL,
-          x: this.heroX,
-          y: 0.9,
-          z: this.heroZ,
-          color: 0xff8c38,
-          startScale: range * 1.4,
-          endScale: range * 2.1,
-          life: 0.28,
-          spin: 8,
-          flat: true,
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      if (Math.hypot(e.x - this.heroX, e.z - this.heroZ) <= radius + e.archetype.radius) {
+        e.stunTimer = Math.max(e.stunTimer, 1.25);
+        e.pendingCast = null;
+        this.damageEnemy(e, dmg, {
+          crit: true,
+          finisher: true,
+          knockback: 11.5,
+          stagger: 0.55,
+          color: 0xffb347,
         });
       }
-
-      // Hit all enemies in cleave arc + smash barrels/crates/pots in front!
-      let hitCount = 0;
-      for (const e of this.enemies) {
-        if (e.dead) continue;
-        const dx = e.x - this.heroX;
-        const dz = e.z - this.heroZ;
-        const dist = Math.hypot(dx, dz);
-        if (dist > range + e.archetype.radius) continue;
-        if (!isFullSpin) {
-          const toE = Math.atan2(dx, dz);
-          const diff = Math.abs(Math.atan2(Math.sin(toE - angle), Math.cos(toE - angle)));
-          if (diff > 1.25 && dist > 1.2) continue;
-        }
-        hitCount++;
-        const dmg = Math.round(baseDmg * (isFinisher ? 1.32 : 1.0));
-        this.damageEnemy(e, dmg, isCrit || isFinisher, elemColor, isFinisher ? 6.5 : 4.2);
-      }
-      this.hitDestructiblesInRadius(
-        this.heroX + Math.sin(angle) * (range * 0.55),
-        this.heroZ + Math.cos(angle) * (range * 0.55),
-        range * 0.72,
-        baseDmg,
-      );
-
-      // Unique Warrior Procs
-      if (isFinisher && this.heroWeapon.uniqueEffect === 'fire_nova') {
-        this.vfx.emitNova(this.heroX, this.heroZ, 3.6, 0xff5a18, 0xffe46b);
-        this.audio.playMagicCast('fire');
-        for (const e of this.enemies) {
-          if (!e.dead && Math.hypot(e.x - this.heroX, e.z - this.heroZ) <= 3.8 + e.archetype.radius) {
-            this.damageEnemy(e, Math.round(baseDmg * 0.85), false, 0xff6b24, 5);
-          }
-        }
-      }
-      if (hitCount > 0) {
-        this.addRecoil(-Math.sin(angle) * 0.24, -Math.cos(angle) * 0.24);
-        if (isCrit || isFinisher) {
-          this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
-          this.addTrauma(0.16);
-        }
-      }
-    } else if (this.selectedClass === 'mage') {
-      this.heroActor.play('magic_shoot', { loop: false, fade: 0.06, speed: 1.5, force: true });
-      this.audio.playMagicCast(this.heroWeapon.element === 'fire' ? 'fire' : this.heroWeapon.element === 'frost' ? 'frost' : 'arcane');
-      const count = 1 + this.getRank('mage_split') + (this.heroWeapon.uniqueEffect === 'triple_orb' ? 2 : 0);
-      for (let i = 0; i < count; i++) {
-        const spread = (i - (count - 1) * 0.5) * 0.22;
-        this.spawnPlayerProjectile(
-          angle + spread,
-          baseDmg,
-          isCrit,
-          12.2,
-          0,
-          elemColor,
-          1.35 + this.getRank('mage_split') * 0.28,
-        );
-      }
-    } else {
-      // Archer
-      this.heroActor.play('bow_shoot', { loop: false, fade: 0.05, speed: 1.65, force: true });
-      this.audio.playBowShot();
-      const extraVolley = this.getRank('archer_volley') + (this.heroWeapon.uniqueEffect === 'storm_arrows' ? 2 : 0);
-      const count = 1 + extraVolley;
-      const pierce = 1 + this.getRank('archer_volley');
-      for (let i = 0; i < count; i++) {
-        const spread = (i - (count - 1) * 0.5) * 0.16;
-        this.spawnPlayerProjectile(angle + spread, baseDmg, isCrit, 16.0, pierce, elemColor);
+    }
+    for (const d of this.world.destructibles) {
+      if (d.alive && Math.hypot(d.x - this.heroX, d.z - this.heroZ) <= radius + d.radius) {
+        this.hitDestructible(d, dmg);
       }
     }
   }
 
-  private spawnPlayerProjectile(
-    angle: number,
-    damage: number,
-    crit: boolean,
-    speed: number,
-    pierceLeft: number,
-    color: number,
-    aoeRadius?: number,
-  ): void {
-    const isArrow = this.selectedClass === 'archer';
-    const mat = new THREE.MeshBasicMaterial({ color, toneMapped: false });
-    const mesh = new THREE.Mesh(isArrow ? this.arrowGeo : this.orbGeo, mat);
-    const sx = this.heroX + Math.sin(angle) * 0.8;
-    const sz = this.heroZ + Math.cos(angle) * 0.8;
-    mesh.position.set(sx, 1.12, sz);
-    mesh.rotation.y = angle;
-    if (crit) mesh.scale.setScalar(1.25);
-    this.scene.add(mesh);
-
-    this.projectiles.push({
-      mesh,
-      x: sx,
-      y: 1.12,
-      z: sz,
-      vx: Math.sin(angle) * speed,
-      vz: Math.cos(angle) * speed,
-      damage,
-      crit,
-      fromPlayer: true,
-      pierceLeft,
-      hitSet: new Set<number>(),
-      life: 1.15,
-      color,
-      element: this.heroWeapon.element,
-      radius: isArrow ? 0.34 : 0.42,
-      aoeRadius,
-    });
+  private upgradeSkill(key: SkillSlotKey): void {
+    const spec = SKILL_SPECS[key];
+    if (this.unspentSkillPoints <= 0 || this.skillRanks[key] >= spec.maxRank) return;
+    this.unspentSkillPoints--;
+    this.skillRanks[key]++;
+    this.audio.playUiClick();
+    this.vfx.emitNova(this.heroX, this.heroZ, 2.0, 0xf2c744, 0xffffff);
+    this.spawnLabel(`${spec.name} 강화!`, this.heroX, 2.5, this.heroZ, '#f2c744', 1.15);
+    this.refreshSkillPips();
   }
 
-  private spawnEnemyProjectile(
-    fromX: number,
-    fromZ: number,
-    angle: number,
-    damage: number,
-    speed: number,
-    color: number,
-  ): void {
-    const mat = new THREE.MeshBasicMaterial({ color, toneMapped: false });
-    const mesh = new THREE.Mesh(this.enemyShotGeo, mat);
-    mesh.position.set(fromX, 1.1, fromZ);
-    this.scene.add(mesh);
-    this.projectiles.push({
-      mesh,
-      x: fromX,
-      y: 1.1,
-      z: fromZ,
-      vx: Math.sin(angle) * speed,
-      vz: Math.cos(angle) * speed,
-      damage,
-      crit: false,
-      fromPlayer: false,
-      pierceLeft: 0,
-      hitSet: new Set<number>(),
-      life: 1.9,
-      color,
-      radius: 0.32,
-    });
+  private refreshSkillPips(): void {
+    for (const key of ['Q', 'W', 'E', 'R'] as SkillSlotKey[]) {
+      const spec = SKILL_SPECS[key];
+      const rank = this.skillRanks[key];
+      const pipsEl = this.slotPips.get(key);
+      if (pipsEl) {
+        let html = '';
+        for (let i = 0; i < spec.maxRank; i++) {
+          html += `<span class="slot-pip ${i < rank ? 'filled' : ''}"></span>`;
+        }
+        pipsEl.innerHTML = html;
+      }
+      const upBtn = this.rankUpBtns.get(key);
+      if (upBtn) {
+        upBtn.hidden = !(this.unspentSkillPoints > 0 && rank < spec.maxRank);
+      }
+    }
   }
 
-  private elementColor(elem: WeaponItem['element'] | undefined, fallback: number): number {
-    if (elem === 'fire') return 0xff7024;
-    if (elem === 'frost') return 0x6ce2ff;
-    if (elem === 'lightning') return 0xffe44d;
-    if (elem === 'poison') return 0x86f538;
-    if (elem === 'arcane') return 0xc97bff;
-    return fallback;
+  // =========================================================================
+  // Damage, Party Alerting, Destructibles & Diablo Loot
+  // =========================================================================
+  private alertParty(partyId: string): void {
+    let newlyAlerted = false;
+    let pName = '';
+    for (const e of this.enemies) {
+      if (!e.dead && e.partyId === partyId && !e.aggroed) {
+        e.aggroed = true;
+        newlyAlerted = true;
+        pName = e.partyName;
+      }
+    }
+    if (newlyAlerted && pName) {
+      this.spawnLabel(`${pName} 조우!`, this.heroX, 2.55, this.heroZ, '#f0c66e', 1.12);
+    }
   }
 
   private damageEnemy(
     e: ActiveEnemy,
-    damage: number,
-    crit: boolean,
-    color: number,
-    knockback: number,
-    allowChain = true,
+    rawDamage: number,
+    opts: { crit?: boolean; finisher?: boolean; knockback: number; stagger: number; color: number },
   ): void {
     if (e.dead) return;
-    const shieldMult = e.affix === 'shielded' ? 0.72 : 1.0;
-    const finalDmg = Math.max(1, Math.round(damage * shieldMult));
-    e.hp -= finalDmg;
-    e.actor.triggerHitFlash(0.085);
+    this.alertParty(e.partyId);
 
-    const armored = e.archetype.model === 'Knight' || e.archetype.isBoss;
-    this.audio.playHit(crit, armored);
-    this.vfx.emitHitImpact(e.x, 1.1 * e.archetype.scale, e.z, color, crit);
-    this.spawnLabel(
-      crit ? `${finalDmg}!` : `${finalDmg}`,
-      e.x + (Math.random() - 0.5) * 0.4,
-      1.6 * e.archetype.scale,
-      e.z,
-      crit ? '#ffe14d' : '#ffffff',
-      crit ? 1.22 : 0.92,
-    );
+    // Shield Knight frontal block check (encourages rolling behind!)
+    let dmg = rawDamage;
+    let blocked = false;
+    if (e.archetype.frontalBlock && e.stunTimer <= 0) {
+      const toHeroX = this.heroX - e.x;
+      const toHeroZ = this.heroZ - e.z;
+      const len = Math.max(0.01, Math.hypot(toHeroX, toHeroZ));
+      const dot = (toHeroX / len) * Math.sin(e.facing) + (toHeroZ / len) * Math.cos(e.facing);
+      if (dot > 0.35) {
+        dmg = Math.max(1, Math.round(rawDamage * (1 - e.archetype.frontalBlock)));
+        blocked = true;
+      }
+    }
 
-    // Directional knockback (reduced on giant bosses!)
+    e.hp -= dmg;
     const dx = e.x - this.heroX;
     const dz = e.z - this.heroZ;
     const len = Math.max(0.01, Math.hypot(dx, dz));
-    const kbMult = e.archetype.isBoss ? 0.18 : e.isElite ? 0.45 : 1.0;
-    e.vx += (dx / len) * knockback * kbMult;
-    e.vz += (dz / len) * knockback * kbMult;
+    const nx = dx / len;
+    const nz = dz / len;
 
-    if (this.heroWeapon.element === 'frost') {
-      e.slowTimer = Math.max(e.slowTimer, 1.8);
+    e.actor.triggerHitFlash(0.095, opts.finisher || opts.crit ? 0.24 : 0.14);
+    e.hitstopTimer = opts.finisher || opts.crit ? 0.07 : 0.036;
+
+    const armored = e.archetype.model === 'Knight' || Boolean(e.archetype.isBoss);
+    this.audio.playMeleeHit({ crit: opts.crit, armored, finisher: opts.finisher, blocked });
+    this.vfx.emitHitImpact(
+      e.x,
+      1.05 * e.archetype.scale,
+      e.z,
+      nx,
+      nz,
+      blocked ? 0xb8dcff : opts.color,
+      Boolean(opts.crit || opts.finisher),
+    );
+
+    this.spawnLabel(
+      blocked ? `막음 ${dmg}` : opts.crit ? `${dmg}!` : `${dmg}`,
+      e.x,
+      1.7 * e.archetype.scale,
+      e.z,
+      blocked ? '#9ecbff' : opts.crit ? '#ffe14d' : '#fff5e6',
+      opts.crit ? 1.24 : 0.96,
+    );
+
+    // Real Knockback + Hit Flinch Animation (`Hit_A`/`Hit_B`!)
+    const kbMult = e.archetype.isBoss ? 0.22 : 1.0;
+    if (opts.knockback > 0) {
+      e.vx += nx * opts.knockback * kbMult;
+      e.vz += nz * opts.knockback * kbMult;
+    }
+    if (opts.stagger > 0 && !e.archetype.isBoss) {
+      e.staggerTimer = Math.max(e.staggerTimer, opts.stagger);
+      e.actor.play(opts.finisher ? 'hit_b' : 'hit_a', { loop: false, fade: 0.04, speed: 1.35, force: true });
     }
 
-    // Chain Lightning proc (from skill or lightning weapon)
-    const chainRank = this.getRank('chain_volt') + (this.heroWeapon.element === 'lightning' ? 1 : 0);
-    if (allowChain && chainRank > 0 && (crit || Math.random() < 0.38)) {
-      this.triggerChainLightning(e, Math.round(finalDmg * 0.55), 1 + chainRank);
+    if (this.heroWeapon.element === 'frost') {
+      e.slowTimer = Math.max(e.slowTimer, 2.0);
     }
 
     if (e.hp <= 0) {
@@ -994,159 +1345,95 @@ export class ArpgGame {
     }
   }
 
-  private triggerChainLightning(origin: ActiveEnemy, dmg: number, bounces: number): void {
-    const visited = new Set<number>([origin.id]);
-    let cur = origin;
-    this.audio.playMagicCast('lightning');
-    for (let b = 0; b < bounces; b++) {
-      let best: ActiveEnemy | null = null;
-      let bestD = 5.4;
-      for (const cand of this.enemies) {
-        if (cand.dead || visited.has(cand.id)) continue;
-        const d = Math.hypot(cand.x - cur.x, cand.z - cur.z);
-        if (d < bestD) {
-          bestD = d;
-          best = cand;
-        }
-      }
-      if (!best) break;
-      visited.add(best.id);
-      this.vfx.emitLightningRibbon(cur.x, cur.z, best.x, best.z, 0x70ecff);
-      this.damageEnemy(best, dmg, false, 0x70ecff, 1.8, false);
-      cur = best;
-    }
-  }
-
   private killEnemy(e: ActiveEnemy): void {
     e.dead = true;
-    e.deathTimer = 0.72;
-    e.actor.play('death', { loop: false, fade: 0.06, speed: 1.25, force: true });
-    if (e.auraMesh) {
-      this.scene.remove(e.auraMesh);
-      e.auraMesh = undefined;
+    e.deathTimer = 0.85;
+    e.pendingCast = null;
+    e.actor.play('death', { loop: false, fade: 0.05, speed: 1.2, force: true });
+
+    if (this.clickTarget?.kind === 'enemy' && this.clickTarget.id === e.id) {
+      this.clickTarget = null;
     }
 
-    this.heroKills++;
-    this.zoneKills++;
-    this.heroGold += e.archetype.goldValue * (e.isElite ? 2 : 1);
-    this.heroSouls += e.archetype.soulValue * (e.isElite ? 2 : 1);
+    this.heroGold += e.archetype.goldValue;
+    this.heroXp += e.archetype.xpValue;
+    this.vfx.emitDebrisBurst(e.x, e.z, e.archetype.isBoss ? 18 : 7, 0xffd84a, 'gold');
 
-    // Tumbling gold coins & gear sparks!
-    this.vfx.emitDebrisBurst(e.x, e.z, e.archetype.isBoss ? 18 : 6, 0xffd84a, 'gold');
-    this.audio.playCoinClink();
-
-    // Bone Leech survival heal
-    const leech = this.getRank('bone_leech');
-    if (leech > 0) {
-      this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 3 + leech * 2);
+    // Award Skill Point on XP milestone (no modal interruption!)
+    while (this.heroXp >= this.nextSkillPointXp) {
+      this.heroXp -= this.nextSkillPointXp;
+      this.nextSkillPointXp = Math.round(this.nextSkillPointXp * 1.35 + 30);
+      this.unspentSkillPoints++;
+      this.spawnLabel('스킬 포인트 +1!', this.heroX, 2.7, this.heroZ, '#f7d983', 1.25);
+      this.refreshSkillPips();
     }
 
-    // Corpse Explosion proc!
-    const corpseRank = this.getRank('corpse_blast');
-    if (corpseRank > 0) {
-      const r = 2.6 + corpseRank * 0.45;
-      this.vfx.emitNova(e.x, e.z, r, 0xff5a22, 0xffe48a);
-      this.audio.playMagicCast('fire');
-      for (const other of this.enemies) {
-        if (!other.dead && Math.hypot(other.x - e.x, other.z - e.z) <= r + other.archetype.radius) {
-          this.damageEnemy(other, Math.round(this.heroWeapon.damage * (0.75 + corpseRank * 0.22)), false, 0xff6e2b, 5, false);
-        }
-      }
-    }
-
-    // Frost Nova on kill!
-    const frostRank = this.getRank('frost_nova');
-    if (frostRank > 0) {
-      const r = 2.8 + frostRank * 0.4;
-      this.vfx.emitNova(e.x, e.z, r, 0x62dcff, 0xffffff);
-      for (const other of this.enemies) {
-        if (!other.dead && Math.hypot(other.x - e.x, other.z - e.z) <= r + other.archetype.radius) {
-          other.slowTimer = 2.6;
-          this.damageEnemy(other, Math.round(this.heroWeapon.damage * 0.45 * frostRank), false, 0x62dcff, 2.5, false);
-        }
-      }
-    }
-
-    // Diablo 2 Loot Drop Roll!
+    // Loot Drop check
     if (e.archetype.isBoss) {
-      this.hitstopTimer = 0.085;
-      this.addTrauma(0.65);
-      this.bossSlain = true;
-      this.activeBoss = null;
-      this.bossBarEl.hidden = true;
-      this.world.activatePortal();
+      this.heroHitstopTimer = 0.1;
+      this.addCameraPunch(0, 0, 0.78);
       this.spawnLootDrop(e.x, e.z, 'unique');
-      this.showBanner('영웅 격파!', '성소 북쪽의 푸른 차원문으로 진격하세요');
-    } else if (e.isElite) {
-      this.hitstopTimer = 0.04;
-      this.addTrauma(0.28);
-      this.spawnLootDrop(e.x, e.z, Math.random() < 0.45 ? 'unique' : 'rare');
-    } else if (Math.random() < 0.14) {
-      this.spawnLootDrop(e.x, e.z, Math.random() < 0.28 ? 'rare' : 'magic');
+    } else if (e.archetype.role === 'tank' || e.archetype.role === 'healer' || Math.random() < 0.28) {
+      this.spawnLootDrop(e.x, e.z, e.archetype.role === 'tank' ? 'rare' : 'magic');
     }
 
-    // Check Soul Milestone Upgrade (zero "Lv." wording!)
-    if (this.heroSouls >= this.nextUpgradeSouls && this.mode === 'play') {
-      this.heroSouls -= this.nextUpgradeSouls;
-      this.nextUpgradeSouls = Math.round(this.nextUpgradeSouls * 1.38 + 25);
-      this.openUpgradeModal();
+    // Check if the entire Human Adventurer Party was wiped out!
+    const remainingInParty = this.enemies.some((o) => !o.dead && o.partyId === e.partyId);
+    if (!remainingInParty && !this.defeatedParties.has(e.partyId)) {
+      this.defeatedParties.add(e.partyId);
+      this.showBanner(`${e.partyName} 전멸!`, `지하묘역 수호 (${this.defeatedParties.size}/${this.world.map.parties.length})`);
+      if (this.defeatedParties.size >= this.world.map.parties.length) {
+        setTimeout(() => {
+          if (this.mode === 'play') this.triggerEndModal(true);
+        }, 1200);
+      }
     }
   }
 
-  private hitDestructiblesInRadius(cx: number, cz: number, radius: number, dmg: number): void {
-    for (const d of this.world.destructibles) {
-      if (!d.alive) continue;
-      if (Math.hypot(d.x - cx, d.z - cz) > radius + d.radius) continue;
-      d.hp -= dmg;
-      d.hitFlash = 0.12;
-      if (d.hp <= 0) {
-        d.alive = false;
-        d.mesh.visible = false;
-        this.audio.playDestructibleBreak(d.material);
-        const debrisColor =
-          d.material === 'wood' ? 0x8f5b34 : d.material === 'pottery' ? 0xc2784a : 0xffd84a;
-        this.vfx.emitDebrisBurst(d.x, d.z, d.material === 'gold' ? 14 : 9, debrisColor, d.material === 'gold' ? 'gold' : d.material);
-        this.vfx.spawnSprite({
-          tile: VFX_TILE.DUST,
-          x: d.x,
-          y: 0.5,
-          z: d.z,
-          color: 0xd8cdb8,
-          startScale: 0.8,
-          endScale: 2.1,
-          life: 0.34,
-          additive: false,
-        });
-        const goldBonus = d.kind === 'chest' ? 35 : 8;
-        this.heroGold += goldBonus;
-        this.spawnLabel(`+${goldBonus}G`, d.x, 1.2, d.z, '#ffd84a', 0.92);
-        if (d.kind === 'chest') {
-          this.spawnLootDrop(d.x, d.z, Math.random() < 0.35 ? 'unique' : 'rare');
-        } else if (Math.random() < 0.25) {
-          // Small healing drop from smashed barrels/pots!
-          this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 16);
-          this.spawnLabel('+16 HP', d.x, 1.5, d.z, '#6bff8a', 0.9);
-        }
+  private hitDestructible(d: ActiveDestructible, dmg: number): void {
+    d.hp -= dmg;
+    d.hitFlash = 0.14;
+    this.audio.playMeleeHit({ armored: d.material === 'gold' });
+    this.vfx.emitHitImpact(d.x, 0.7, d.z, d.x - this.heroX, d.z - this.heroZ, 0xd8a866, false);
+
+    if (d.hp <= 0) {
+      d.alive = false;
+      d.mesh.visible = false;
+      if (this.clickTarget?.kind === 'destruct' && this.clickTarget.id === d.id) {
+        this.clickTarget = null;
+      }
+      this.audio.playDestructibleBreak(d.material);
+      const col = d.material === 'wood' ? 0x8f5b34 : d.material === 'pottery' ? 0xc2784a : 0xffd84a;
+      this.vfx.emitDebrisBurst(d.x, d.z, d.material === 'gold' ? 14 : 10, col, d.material);
+      this.vfx.emitRollDust(d.x, d.z);
+
+      const gold = d.kind === 'chest' ? 40 : 8;
+      this.heroGold += gold;
+      this.spawnLabel(`+${gold}G`, d.x, 1.2, d.z, '#f2c744', 0.95);
+
+      if (d.guaranteedLoot) {
+        this.spawnLootDrop(d.x, d.z, d.guaranteedLoot);
+      } else if (d.kind === 'chest') {
+        this.spawnLootDrop(d.x, d.z, 'rare');
+      } else if (Math.random() < 0.25) {
+        this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 18);
+        this.spawnLabel('+18 HP', d.x, 1.5, d.z, '#6dff9e', 0.92);
       }
     }
   }
 
   private spawnLootDrop(x: number, z: number, minRarity: ItemRarity): void {
-    const classPool = WEAPON_LOOT_POOL.filter((w) => w.heroClass === this.selectedClass);
-    const rarityOrder: ItemRarity[] = ['common', 'magic', 'rare', 'unique'];
-    const minIdx = rarityOrder.indexOf(minRarity);
-    const eligible = classPool.filter((w) => rarityOrder.indexOf(w.rarity) >= minIdx);
-    const base = (eligible.length ? eligible : classPool)[Math.floor(Math.random() * (eligible.length || classPool.length))];
+    const order: ItemRarity[] = ['common', 'magic', 'rare', 'unique'];
+    const minIdx = order.indexOf(minRarity);
+    const eligible = WEAPON_LOOT_POOL.filter((w) => order.indexOf(w.rarity) >= minIdx);
+    const base = (eligible.length ? eligible : WEAPON_LOOT_POOL)[Math.floor(Math.random() * (eligible.length || WEAPON_LOOT_POOL.length))];
     if (!base) return;
 
-    // Slight Diablo-2 random roll on damage (+/- 10%) + zone scaling
-    const zoneMult = 1 + this.zoneIndex * 0.22;
     const item: WeaponItem = {
       ...base,
       id: `${base.id}_${this.nextEntityId++}`,
-      damage: Math.round(base.damage * zoneMult * (0.94 + Math.random() * 0.14)),
+      damage: Math.round(base.damage * (0.95 + Math.random() * 0.12)),
     };
-
     const col = RARITY_COLORS[item.rarity];
     const lx = x + (Math.random() - 0.5) * 1.1;
     const lz = z + (Math.random() - 0.5) * 1.1;
@@ -1154,211 +1441,67 @@ export class ArpgGame {
     const weaponMesh = this.assets.cloneWeaponMesh(item.rightAsset);
     if (weaponMesh) {
       weaponMesh.position.set(lx, 0.72, lz);
-      weaponMesh.scale.multiplyScalar(0.95);
       this.scene.add(weaponMesh);
     }
 
     this.loots.push({ id: this.nextEntityId++, item, x: lx, z: lz, beam, weaponMesh });
     this.audio.playLootDrop(item.rarity);
-    this.spawnLabel(item.name, lx, 1.8, lz, col.hex, 1.02);
+    this.spawnLabel(item.name, lx, 1.85, lz, col.hex, 1.05);
   }
 
   private equipLoot(loot: DroppedLoot): void {
     this.heroWeapon = loot.item;
-    if (this.heroActor) {
-      this.heroActor.setWeapons(loot.item.rightAsset, loot.item.leftAsset);
-    }
+    this.heroActor?.setWeapons(loot.item.rightAsset, loot.item.leftAsset);
     this.audio.playLootDrop(loot.item.rarity);
     this.vfx.emitNova(this.heroX, this.heroZ, 2.2, RARITY_COLORS[loot.item.rarity].num, 0xffffff);
-    this.spawnLabel(`장착! ${loot.item.name}`, this.heroX, 2.3, this.heroZ, RARITY_COLORS[loot.item.rarity].hex, 1.15);
+    this.spawnLabel(`장착: ${loot.item.name}`, this.heroX, 2.4, this.heroZ, RARITY_COLORS[loot.item.rarity].hex, 1.15);
 
-    // Remove picked loot
     loot.beam.dispose();
     if (loot.weaponMesh) this.scene.remove(loot.weaponMesh);
     this.loots = this.loots.filter((l) => l.id !== loot.id);
     this.nearbyLoot = null;
     this.lootPillEl.hidden = true;
-    this.updateWeaponPill();
+    this.updateWeaponPlaque();
   }
 
-  private updateWeaponPill(): void {
+  private updateWeaponPlaque(): void {
     const col = RARITY_COLORS[this.heroWeapon.rarity];
-    this.weaponPillEl.style.setProperty('--rar-col', col.hex);
-    this.weaponPillEl.innerHTML = `<span class="wp-dot"></span><strong>${this.heroWeapon.name}</strong><em>공격 ${this.heroWeapon.damage}</em>`;
+    this.weaponPlaqueEl.style.setProperty('--rar-col', col.hex);
+    this.weaponPlaqueEl.innerHTML = `
+      <span class="weapon-plaque-tag">${col.label} 무장</span>
+      <span class="weapon-plaque-name">${this.heroWeapon.name}</span>
+      <span class="weapon-plaque-stat">공격 <b>${this.heroWeapon.damage}</b> · 치명 <b>${Math.round(this.heroWeapon.critChance * 100)}%</b></span>
+    `;
   }
 
-  // --- ENEMY & BOSS SPAWNING ---
-
-  private spawnPack(cx: number, cz: number, count: number, includeElite: boolean): void {
-    const zDef = ZONES[ZONE_ORDER[this.zoneIndex]];
-    for (let i = 0; i < count; i++) {
-      if (this.enemies.length >= 28) break; // Strict mobile 60fps SkinnedMesh cap!
-      const archId = zDef.enemyPool[Math.floor(Math.random() * zDef.enemyPool.length)];
-      const arch = ENEMY_ARCHETYPES[archId];
-      if (!arch) continue;
-      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.5;
-      const dist = 1.6 + Math.random() * 2.2;
-      const pos = resolveWorldCollision(cx + Math.cos(ang) * dist, cz + Math.sin(ang) * dist, arch.radius, this.world.layout);
-      this.spawnEnemyUnit(arch, pos.x, pos.z, includeElite && i === 0);
+  private weaponElementColor(): number {
+    if (this.colossusTimer > 0) return 0x6be8ff;
+    switch (this.heroWeapon.element) {
+      case 'fire':
+        return 0xff6b2e;
+      case 'frost':
+        return 0x66dcff;
+      case 'lightning':
+        return 0x70eeff;
+      default:
+        return 0xf2c679;
     }
   }
 
-  private spawnEnemyUnit(arch: EnemyArchetype, x: number, z: number, isElite: boolean): ActiveEnemy {
-    const zoneScaleHp = 1 + this.zoneIndex * 0.25;
-    const scale = arch.scale * (isElite ? 1.28 : 1.0);
-    const actor = this.assets.spawnActor({
-      model: arch.model,
-      paletteId: arch.paletteId,
-      scale,
-      hideParts: arch.hideParts,
-      rightWeapon: arch.rightWeapon,
-      leftWeapon: arch.leftWeapon,
-      castShadow: Boolean(arch.isBoss || isElite),
-    });
-    actor.root.position.set(x, 0, z);
-    actor.play('run', { loop: true, fade: 0 });
-    this.scene.add(actor.root);
-
-    let auraMesh: THREE.Mesh | undefined;
-    let affix: EliteAffix | undefined;
-    if (isElite || arch.isBoss) {
-      const affixes: EliteAffix[] = ['flame', 'aura', 'swift', 'shielded'];
-      affix = isElite ? affixes[Math.floor(Math.random() * affixes.length)] : undefined;
-      const ringCol = arch.isBoss ? 0xff4238 : affix === 'flame' ? 0xff7b24 : affix === 'shielded' ? 0x62b8ff : 0xffd84a;
-      auraMesh = new THREE.Mesh(
-        new THREE.RingGeometry(arch.radius * (isElite ? 1.2 : 1.05), arch.radius * (isElite ? 1.55 : 1.38), 28),
-        new THREE.MeshBasicMaterial({
-          color: ringCol,
-          transparent: true,
-          opacity: 0.72,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-          blending: THREE.AdditiveBlending,
-        }),
-      );
-      auraMesh.rotation.x = -Math.PI / 2;
-      auraMesh.position.set(x, 0.05, z);
-      this.scene.add(auraMesh);
-    }
-
-    const maxHp = Math.round(arch.maxHp * zoneScaleHp * (isElite ? 2.2 : 1.0));
-    const unit: ActiveEnemy = {
-      id: this.nextEntityId++,
-      archetype: arch,
-      actor,
-      x,
-      z,
-      vx: 0,
-      vz: 0,
-      facing: 0,
-      hp: maxHp,
-      maxHp,
-      attackTimer: 0.6 + Math.random() * 0.7,
-      windupTimer: 0,
-      windupX: x,
-      windupZ: z,
-      slowTimer: 0,
-      isElite,
-      affix,
-      auraMesh,
-      dead: false,
-      deathTimer: 0,
+  // =========================================================================
+  // Fixed 60Hz Simulation Step
+  // =========================================================================
+  private getWorldMoveInput(): { x: number; z: number; mag: number } {
+    const raw = this.input.getMoveVector();
+    const len = Math.hypot(raw.x, raw.z);
+    if (len < 0.08) return { x: 0, z: 0, mag: 0 };
+    const SQRT1_2 = Math.SQRT1_2;
+    return {
+      x: (raw.x + raw.z) * SQRT1_2,
+      z: (-raw.x + raw.z) * SQRT1_2,
+      mag: Math.min(1, len),
     };
-    this.enemies.push(unit);
-    return unit;
   }
-
-  private spawnZoneBoss(): void {
-    if (this.bossSpawned) return;
-    this.bossSpawned = true;
-    const zDef = ZONES[ZONE_ORDER[this.zoneIndex]];
-    const bossArch = ENEMY_ARCHETYPES[zDef.bossId];
-    if (!bossArch) return;
-
-    const bp = this.world.layout.bossPoint;
-    const boss = this.spawnEnemyUnit(bossArch, bp.x, bp.z, false);
-    this.activeBoss = boss;
-    boss.actor.play('taunt', { loop: false, fade: 0.08 });
-    this.audio.playBossRoar();
-    this.addTrauma(0.55);
-    this.bossBarEl.hidden = false;
-    this.bossNameEl.textContent = `${bossArch.name}`;
-    this.showBanner(bossArch.name, bossArch.bossTitle ?? '인간 원정대 수호 영웅');
-  }
-
-  // --- UPGRADE MODAL ---
-
-  private openUpgradeModal(): void {
-    this.mode = 'upgrade';
-    const eligible = SKILL_UPGRADES.filter(
-      (u) => (!u.heroClass || u.heroClass === this.selectedClass) && this.getRank(u.id) < u.maxRank,
-    );
-    const shuffled = [...eligible].sort(() => Math.random() - 0.5).slice(0, 3);
-    if (shuffled.length === 0) {
-      this.mode = 'play';
-      return;
-    }
-
-    this.modalEl.hidden = false;
-    this.modalEl.innerHTML = `
-      <div class="modal-box upg-box">
-        <span class="modal-kicker">SOUL AWAKENING</span>
-        <h2>영혼 각성 선택</h2>
-        <div class="upg-grid">
-          ${shuffled
-            .map((u, idx) => {
-              const r = this.getRank(u.id);
-              const stars = '★'.repeat(r + 1) + '☆'.repeat(Math.max(0, u.maxRank - r - 1));
-              return `
-                <button type="button" class="upg-card" data-upg="${u.id}" style="--upg-accent:${u.accent}">
-                  <div class="upg-head"><span class="upg-tag">${u.tag}</span><span class="upg-key">${idx + 1}</span></div>
-                  <strong>${u.name}</strong>
-                  <p>${u.desc}</p>
-                  <div class="upg-stars">${stars}</div>
-                </button>`;
-            })
-            .join('')}
-        </div>
-      </div>`;
-
-    this.modalEl.querySelectorAll<HTMLButtonElement>('.upg-card').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.dataset.upg!;
-        this.applyUpgrade(id);
-      });
-    });
-  }
-
-  private applyUpgrade(id: string): void {
-    this.skillRanks.set(id, this.getRank(id) + 1);
-    if (id === 'bone_leech') {
-      this.heroMaxHp += 30;
-      this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 35);
-    }
-    this.audio.playLootDrop('rare');
-    this.vfx.emitNova(this.heroX, this.heroZ, 2.8, 0xffe46b, 0xffffff);
-    this.modalEl.hidden = true;
-    this.mode = 'play';
-  }
-
-  private triggerEndModal(victory: boolean): void {
-    this.mode = victory ? 'victory' : 'dead';
-    this.modalEl.hidden = false;
-    this.modalEl.innerHTML = `
-      <div class="modal-box end-box">
-        <span class="modal-kicker">${victory ? 'CITADEL CONQUERED' : 'SHATTERED BONES'}</span>
-        <h2>${victory ? '왕국 성채 점령 완료!' : '뼈가 부서졌습니다'}</h2>
-        <p class="end-stats">처치 <b>${this.heroKills}</b> · 약탈 금화 <b>${this.heroGold}G</b> · 무기 <b>${this.heroWeapon.name}</b></p>
-        <div class="modal-actions">
-          <button type="button" class="play-cta" id="arpg-retry">다시 출격</button>
-          <button type="button" class="ghost-btn" id="arpg-title-back">직업 변경</button>
-        </div>
-      </div>`;
-    this.modalEl.querySelector('#arpg-retry')!.addEventListener('click', () => void this.startNewRun());
-    this.modalEl.querySelector('#arpg-title-back')!.addEventListener('click', () => this.showTitle());
-  }
-
-  // --- MAIN FIXED SIMULATION STEP ---
 
   private fixedUpdate(dt: number): void {
     this.elapsed += dt;
@@ -1370,254 +1513,406 @@ export class ArpgGame {
     }
 
     if (this.mode === 'title') {
-      if (this.titlePreviewActor) {
-        this.titlePreviewActor.root.rotation.y = Math.sin(this.elapsed * 0.75) * 0.55;
-        this.titlePreviewActor.update(dt);
-      }
-      this.world.update(this.elapsed, dt, this.camX, this.camZ);
-      this.vfx.update(dt, this.camera);
+      this.heroActor?.update(dt);
+      this.world.update(dt, this.heroX, this.heroZ);
       return;
     }
 
-    this.input.modalOpen = this.mode !== 'play';
     if (this.mode !== 'play' || !this.heroActor) return;
 
-    if (this.hitstopTimer > 0) {
-      this.hitstopTimer -= dt;
-      return;
+    // Cooldowns & timers tick cleanly even during brief selective hitstop
+    for (const k of ['Q', 'W', 'E', 'R', 'D', 'F'] as SkillSlotKey[]) {
+      if (this.cooldowns[k] > 0) this.cooldowns[k] = Math.max(0, this.cooldowns[k] - dt);
     }
-
-    // Cooldowns
-    this.dashCooldown = Math.max(0, this.dashCooldown - dt);
-    this.ultCooldown = Math.max(0, this.ultCooldown - dt);
     this.hurtGrace = Math.max(0, this.hurtGrace - dt);
-    this.frenzyTimer = Math.max(0, this.frenzyTimer - dt);
-
-    // 1. Hero Movement (WASD / Virtual Mobile Joystick / Dash!)
-    const def = HERO_CLASSES[this.selectedClass];
-    const swiftMult = 1 + this.getRank('swift_strike') * 0.06 + (this.frenzyTimer > 0 ? 0.28 : 0);
-    let moving = false;
-
-    if (this.dashTimer > 0) {
-      this.dashTimer -= dt;
-      const dashSpd = def.moveSpeed * 2.85;
-      const next = resolveWorldCollision(
-        this.heroX + this.dashDirX * dashSpd * dt,
-        this.heroZ + this.dashDirZ * dashSpd * dt,
-        0.55,
-        this.world.layout,
-      );
-      this.heroX = next.x;
-      this.heroZ = next.z;
-      moving = true;
-      if (this.selectedClass === 'warrior') {
-        // Warrior shield-charge knocks & damages humans along dash path!
-        for (const e of this.enemies) {
-          if (!e.dead && Math.hypot(e.x - this.heroX, e.z - this.heroZ) < 1.55 + e.archetype.radius) {
-            this.damageEnemy(e, Math.round(this.heroWeapon.damage * 0.45), false, 0xffaa44, 7.0, false);
-          }
-        }
-        this.hitDestructiblesInRadius(this.heroX, this.heroZ, 1.35, 30);
-      }
-    } else {
-      const mv = this.getWorldMoveInput();
-      const mag = Math.hypot(mv.x, mv.z);
-      if (mag > 0.04) {
-        const nx = mv.x / Math.max(1, mag);
-        const nz = mv.z / Math.max(1, mag);
-        const spd = def.moveSpeed * swiftMult * Math.min(1, mag);
-        const next = resolveWorldCollision(
-          this.heroX + nx * spd * dt,
-          this.heroZ + nz * spd * dt,
-          0.55,
-          this.world.layout,
-        );
-        this.heroX = next.x;
-        this.heroZ = next.z;
-        this.heroFacing = Math.atan2(nx, nz);
-        moving = true;
-      }
-    }
-
-    this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
-    const curY = this.heroActor.root.rotation.y;
-    const deltaA = Math.atan2(Math.sin(this.heroFacing - curY), Math.cos(this.heroFacing - curY));
-    this.heroActor.root.rotation.y = curY + deltaA * (1 - Math.exp(-dt * 16));
-
-    // Locomotion animation when not locked in dash/ult/attack swing
-    if (this.dashTimer <= 0 && this.ultActiveTimer <= 0 && this.attackCooldown < 0.25) {
-      this.heroActor.play(moving ? 'run' : 'idle', { loop: true, fade: 0.12, speed: moving ? 1.15 : 1.0 });
-    }
-    this.heroActor.update(dt);
-
-    // 2. Active Ultimate Processing
-    if (this.ultActiveTimer > 0) {
-      this.ultActiveTimer -= dt;
-      this.ultTickTimer -= dt;
-      if (this.ultTickTimer <= 0) {
-        if (this.selectedClass === 'warrior') {
-          this.ultTickTimer = 0.22;
-          const r = 3.9 + this.getRank('warrior_cleave') * 0.45;
-          this.vfx.spawnSprite({
-            tile: VFX_TILE.TWIRL,
-            x: this.heroX,
-            y: 0.95,
-            z: this.heroZ,
-            color: 0xff7030,
-            startScale: r * 1.4,
-            endScale: r * 2.1,
-            life: 0.26,
-            spin: 9,
-            flat: true,
-          });
-          this.audio.playSwordSlash(true);
-          this.hitDestructiblesInRadius(this.heroX, this.heroZ, r, 40);
-          for (const e of this.enemies) {
-            if (!e.dead && Math.hypot(e.x - this.heroX, e.z - this.heroZ) <= r + e.archetype.radius) {
-              this.damageEnemy(e, Math.round(this.heroWeapon.damage * 0.92), Math.random() < 0.35, 0xff8c38, 4.5);
-            }
-          }
-        } else if (this.selectedClass === 'mage') {
-          this.ultTickTimer = 0.24;
-          const target = this.findNearestEnemy(12);
-          const mx = (target ? target.x : this.heroX) + (Math.random() - 0.5) * 4.2;
-          const mz = (target ? target.z : this.heroZ) + (Math.random() - 0.5) * 4.2;
-          this.vfx.emitNova(mx, mz, 3.2, 0xc864ff, 0xffe48a);
-          this.audio.playMagicCast('fire');
-          this.addTrauma(0.18);
-          this.hitDestructiblesInRadius(mx, mz, 3.0, 40);
-          for (const e of this.enemies) {
-            if (!e.dead && Math.hypot(e.x - mx, e.z - mz) <= 3.3 + e.archetype.radius) {
-              this.damageEnemy(e, Math.round(this.heroWeapon.damage * 1.55), true, 0xd47eff, 5.5);
-            }
-          }
-        } else {
-          this.ultTickTimer = 0.14;
-          const target = this.findNearestEnemy(12);
-          const aim = target ? Math.atan2(target.x - this.heroX, target.z - this.heroZ) : this.heroFacing;
-          for (const spread of [-0.28, 0, 0.28]) {
-            this.spawnPlayerProjectile(aim + spread + (Math.random() - 0.5) * 0.12, Math.round(this.heroWeapon.damage * 0.95), true, 17.5, 2, 0x98ff48);
-          }
-          this.audio.playBowShot();
-        }
-      }
-    }
-
-    // 3. Auto-Attack Engine (Vampire-Survivors-like snappy targeting!)
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
-    if (this.attackCooldown <= 0 && this.dashTimer <= 0 && !(this.selectedClass === 'warrior' && this.ultActiveTimer > 0)) {
-      const range = (def.attackRange + this.heroWeapon.rangeBonus) * (this.selectedClass === 'warrior' ? 1 + this.getRank('warrior_cleave') * 0.24 : 1);
-      const target = this.findNearestEnemy(range + 0.8);
-      if (target) {
-        const rateMult = this.heroWeapon.attackRate * (1 + this.getRank('swift_strike') * 0.22) * (this.frenzyTimer > 0 ? 1.45 : 1.0);
-        this.attackCooldown = Math.max(0.16, def.attackCooldown / rateMult);
-        this.performAutoAttack(target);
-      }
+    if (this.comboResetTimer > 0) {
+      this.comboResetTimer -= dt;
+      if (this.comboResetTimer <= 0) this.comboStep = 0;
     }
 
-    // 4. Encounters, Shrines, Boss Trigger & Exit Portal
-    this.updateZoneProgression(dt);
+    // Camera Shake & Directional Punch decay (always smooth 60fps!)
+    this.camShake = Math.max(0, this.camShake - dt * 2.8);
+    this.camPunchX *= Math.exp(-dt * 11);
+    this.camPunchZ *= Math.exp(-dt * 11);
 
-    // 5. Update Enemies & Boss AI
+    // Update R Colossus Titan Transformation (scale, color shift, crackling lightning!)
+    if (this.colossusTimer > 0) {
+      this.colossusTimer = Math.max(0, this.colossusTimer - dt);
+      this.colossusVisualRatio = Math.min(1, this.colossusVisualRatio + dt * 4.5);
+      this.colossusBoltTimer -= dt;
+      if (this.colossusBoltTimer <= 0) {
+        this.colossusBoltTimer = 0.16;
+        this.vfx.emitColossusAuraBolt(this.heroX, this.heroZ);
+        if (Math.random() < 0.35) this.audio.playLightningCrack();
+      }
+      // Automatic nearby thunder zaps while giant!
+      this.colossusZapTimer -= dt;
+      if (this.colossusZapTimer <= 0) {
+        this.colossusZapTimer = 1.05;
+        const zapTarget = this.findNearestEnemy(6.2);
+        if (zapTarget) {
+          const zapDmg = Math.round(this.getEffectiveDamage() * (0.48 + this.skillRanks.R * 0.14));
+          this.vfx.emitLightningRibbon(this.heroX, 2.2, this.heroZ, zapTarget.x, 1.1, zapTarget.z, 0x72eeff, 0.22);
+          this.audio.playLightningCrack();
+          this.damageEnemy(zapTarget, zapDmg, { crit: false, knockback: 2.0, stagger: 0.15, color: 0x72eeff });
+        }
+      }
+    } else if (this.colossusVisualRatio > 0) {
+      this.colossusVisualRatio = Math.max(0, this.colossusVisualRatio - dt * 3.0);
+    }
+    this.heroActor.setColossusVisual(this.colossusVisualRatio);
+    this.colossusLight.intensity = this.colossusVisualRatio * (3.2 + Math.sin(this.elapsed * 22) * 0.7);
+    this.colossusLight.position.set(this.heroX, 2.4, this.heroZ);
+
+    // Selective Hitstop: freeze ONLY hero actor animation & movement during brief impact freeze!
+    const heroFrozen = this.heroHitstopTimer > 0;
+    if (heroFrozen) {
+      this.heroHitstopTimer = Math.max(0, this.heroHitstopTimer - dt);
+    } else {
+      this.updateHeroLogic(dt);
+    }
+
     this.updateEnemies(dt);
-
-    // 6. Update Projectiles
     this.updateProjectiles(dt);
-
-    // 7. Update Loots & Contextual 1-Tap Compare Pill
     this.updateLoots(dt);
-
-    // 8. World, VFX & Blob Shadows
-    this.world.update(this.elapsed, dt, this.heroX, this.heroZ);
+    this.world.update(dt, this.heroX, this.heroZ);
     this.vfx.update(dt, this.camera);
     this.syncBlobShadows();
+    this.updateHoverRing();
 
-    // 9. Camera Follow + Recoil + Trauma Shake
-    const follow = 1 - Math.exp(-dt * 8.5);
-    this.camX += (this.heroX - this.camX) * follow;
-    this.camZ += (this.heroZ - this.camZ) * follow;
-    this.camRecoilX *= Math.exp(-dt * 12);
-    this.camRecoilZ *= Math.exp(-dt * 12);
-    this.camTrauma = Math.max(0, this.camTrauma - dt * 1.9);
-
-    // Subtle zoom-out during boss encounter for wide telegraph clarity on mobile!
-    const targetZoom = this.activeBoss ? 1.15 : 1.0;
-    if (Math.abs(this.camZoom - targetZoom) > 0.002) {
-      this.camZoom += (targetZoom - this.camZoom) * (1 - Math.exp(-dt * 4));
-      this.updateCameraProjection();
+    // Track visited dungeon cells for Fog-of-War Minimap & Room Banner
+    const cell = worldToCell(this.heroX, this.heroZ);
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        this.visitedCells.add(`${cell.col + dc},${cell.row + dr}`);
+      }
     }
+    const code = this.world.map.grid[cell.row]?.[cell.col];
+    const roomLabel =
+      code === 'A'
+        ? '지하묘역 초입'
+        : code === 'C'
+          ? '중앙 대성당 홀'
+          : code === 'W'
+            ? '서쪽 무기고'
+            : code === 'E'
+              ? '동쪽 마도서고'
+              : code === 'B'
+                ? '북동쪽 대성소'
+                : this.lastRoomName;
+    if (roomLabel !== this.lastRoomName) {
+      this.lastRoomName = roomLabel;
+      this.roomTitleEl.textContent = roomLabel;
+    }
+
+    // Smooth camera tracking
+    this.camX += (this.heroX - this.camX) * Math.min(1, dt * 8.5);
+    this.camZ += (this.heroZ - this.camZ) * Math.min(1, dt * 8.5);
 
     this.syncHud();
   }
 
-  private updateZoneProgression(dt: number): void {
-    const layout = this.world.layout;
-    const zDef = ZONES[layout.zoneId];
+  private updateHeroLogic(dt: number): void {
+    if (!this.heroActor) return;
+    const speedMult = this.colossusTimer > 0 ? 1.22 : 1.0;
+    const moveSpeed = HERO_BASE_STATS.moveSpeed * speedMult;
 
-    // Trigger handcrafted room encounters as player approaches each chunk
-    for (let i = 0; i < layout.encounterAnchors.length; i++) {
-      if (this.encounterTriggered.has(i)) continue;
-      const anc = layout.encounterAnchors[i];
-      if (Math.hypot(anc.x - this.heroX, anc.z - this.heroZ) < 13.5) {
-        this.encounterTriggered.add(i);
-        this.spawnPack(anc.x, anc.z, anc.count, Boolean(anc.isElite));
+    // 1. Active F Combat Roll (True 360° Forward Somersault!)
+    if (this.rollState.active) {
+      this.rollState.elapsed += dt;
+      const t = Math.min(1, this.rollState.elapsed / this.rollState.duration);
+      // Fast burst -> smooth deceleration landing curve!
+      const speedCurve = 15.2 * (1 - t * 0.62);
+      const next = resolveMapCollision(
+        this.heroX + this.rollState.dirX * speedCurve * dt,
+        this.heroZ + this.rollState.dirZ * speedCurve * dt,
+        HERO_BASE_STATS.radius,
+        this.world.map,
+      );
+      this.heroX = next.x;
+      this.heroZ = next.z;
+      this.heroActor.setRollPose(t);
+
+      this.rollState.dustTimer -= dt;
+      if (this.rollState.dustTimer <= 0) {
+        this.rollState.dustTimer = 0.065;
+        this.vfx.emitRollDust(this.heroX, this.heroZ);
       }
+
+      if (t >= 1) {
+        this.rollState.active = false;
+        this.heroActor.setRollPose(null);
+        this.vfx.emitRollDust(this.heroX, this.heroZ);
+        this.audio.playFootstep();
+      }
+      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+      this.heroActor.root.rotation.y = this.heroFacing;
+      this.heroActor.update(dt);
+      return;
     }
 
-    // Ambient patrol spawns keep hack-and-slash flow lively before boss spawns
-    this.ambientSpawnTimer -= dt;
-    if (this.ambientSpawnTimer <= 0 && !this.bossSlain && this.enemies.filter((e) => !e.dead).length < 14) {
-      this.ambientSpawnTimer = 5.2;
-      const ang = Math.random() * Math.PI * 2;
-      const sx = this.heroX + Math.cos(ang) * 11.5;
-      const sz = this.heroZ + Math.sin(ang) * 11.5;
-      this.spawnPack(sx, sz, 3, Math.random() < 0.22);
+    // 2. Active E Skull Charge Slam!
+    if (this.chargeState.active) {
+      this.chargeState.timer -= dt;
+      const next = resolveMapCollision(
+        this.heroX + this.chargeState.dirX * 17.5 * dt,
+        this.heroZ + this.chargeState.dirZ * 17.5 * dt,
+        HERO_BASE_STATS.radius,
+        this.world.map,
+      );
+      const hitWall = Math.hypot(next.x - (this.heroX + this.chargeState.dirX * 17.5 * dt), next.z - (this.heroZ + this.chargeState.dirZ * 17.5 * dt)) > 0.08;
+      this.heroX = next.x;
+      this.heroZ = next.z;
+      this.vfx.emitRollDust(this.heroX, this.heroZ);
+
+      // Slam immediately on impact with any enemy, wall, or max range!
+      const collidedEnemy = this.enemies.some(
+        (e) => !e.dead && Math.hypot(e.x - this.heroX, e.z - this.heroZ) < e.archetype.radius + 0.85,
+      );
+      if (collidedEnemy || hitWall || this.chargeState.timer <= 0) {
+        this.detonateChargeSlam();
+      }
+      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+      this.heroActor.root.rotation.y = this.heroFacing;
+      this.heroActor.update(dt);
+      return;
     }
 
-    // Interactive Shrines
-    for (const s of this.world.shrines) {
-      if (s.used) continue;
-      if (Math.hypot(s.x - this.heroX, s.z - this.heroZ) < 1.85) {
-        s.used = true;
-        this.audio.playLootDrop('unique');
-        this.vfx.emitNova(s.x, s.z, 3.6, s.color, 0xffffff);
-        if (s.kind === 'healing') {
-          this.heroHp = this.heroMaxHp;
-          this.spawnLabel('치유의 성소 · 체력 완전 회복!', s.x, 2.2, s.z, '#6dff9e', 1.15);
-        } else if (s.kind === 'frenzy') {
-          this.frenzyTimer = 9.0;
-          this.spawnLabel('광란의 성소 · 공속·이속 폭주!', s.x, 2.2, s.z, '#ff9842', 1.15);
+    // 3. Active Q / RMB Channeling: 뼈 휠윈드 (Zero Cooldown Channeling!)
+    const wantWhirlwind = (this.qKeyDown || this.rmbDown) && !this.swing.active;
+    this.isChannelingWhirlwind = wantWhirlwind;
+    if (wantWhirlwind) {
+      this.heroActor.play('spin', { loop: true, fade: 0.07, speed: 1.75 });
+      this.heroFacing += dt * 11.5;
+
+      // Move smoothly while channeling (72% speed toward WASD/joystick or cursor!)
+      const move = this.getWorldMoveInput();
+      let mx = 0;
+      let mz = 0;
+      if (move.mag > 0.08) {
+        mx = move.x;
+        mz = move.z;
+      } else if (this.cursorValid) {
+        const dx = this.cursorWorldX - this.heroX;
+        const dz = this.cursorWorldZ - this.heroZ;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.65) {
+          mx = dx / d;
+          mz = dz / d;
+        }
+      }
+      if (mx !== 0 || mz !== 0) {
+        const next = resolveMapCollision(
+          this.heroX + mx * moveSpeed * 0.72 * dt,
+          this.heroZ + mz * moveSpeed * 0.72 * dt,
+          HERO_BASE_STATS.radius,
+          this.world.map,
+        );
+        this.heroX = next.x;
+        this.heroZ = next.z;
+      }
+
+      // Live 3D swept blade ribbon during Whirlwind!
+      if (this.heroActor.getWeaponWorldSegment(this.tmpVecA, this.tmpVecB)) {
+        this.vfx.pushBladeTrail(this.tmpVecA, this.tmpVecB, this.weaponElementColor());
+      }
+
+      // Deliberately humble damage at Rank 1 (36% per tick), scaling nicely as Q is upgraded!
+      this.whirlwindTickTimer -= dt;
+      if (this.whirlwindTickTimer <= 0) {
+        const rank = this.skillRanks.Q;
+        this.whirlwindTickTimer = Math.max(0.18, 0.28 - (rank - 1) * 0.02);
+        const tickDmg = Math.max(4, Math.round(this.getEffectiveDamage() * (0.34 + (rank - 1) * 0.14)));
+        const spinRange = this.getEffectiveRange() + 0.55;
+        this.audio.playWhirlwindTick();
+        this.vfx.emitSlashBurst(this.heroX, this.heroZ, this.heroFacing, this.weaponElementColor(), 3.2);
+
+        for (const e of this.enemies) {
+          if (!e.dead && Math.hypot(e.x - this.heroX, e.z - this.heroZ) <= spinRange + e.archetype.radius) {
+            this.damageEnemy(e, tickDmg, { crit: false, knockback: 2.2, stagger: 0.12, color: this.weaponElementColor() });
+          }
+        }
+        for (const d of this.world.destructibles) {
+          if (d.alive && Math.hypot(d.x - this.heroX, d.z - this.heroZ) <= spinRange + d.radius) {
+            this.hitDestructible(d, tickDmg);
+          }
+        }
+      }
+
+      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+      this.heroActor.root.rotation.y = this.heroFacing;
+      this.heroActor.update(dt);
+      return;
+    }
+
+    // 4. Active Frame-Synced 3-Hit Melee Swing!
+    if (this.swing.active) {
+      this.swing.elapsed += dt;
+      // Micro forward lunge during windup into impact so strikes feel rooted & weighty!
+      if (this.swing.elapsed < this.swing.impactTime + 0.06) {
+        const next = resolveMapCollision(
+          this.heroX + Math.sin(this.swing.facing) * this.swing.lungeSpeed * dt,
+          this.heroZ + Math.cos(this.swing.facing) * this.swing.lungeSpeed * dt,
+          HERO_BASE_STATS.radius,
+          this.world.map,
+        );
+        this.heroX = next.x;
+        this.heroZ = next.z;
+      }
+
+      // Stream live 3D Swept Sword Ribbon across active swing window!
+      if (
+        this.swing.elapsed >= Math.max(0.03, this.swing.impactTime - 0.07) &&
+        this.swing.elapsed <= this.swing.impactTime + 0.15
+      ) {
+        if (this.heroActor.getWeaponWorldSegment(this.tmpVecA, this.tmpVecB)) {
+          this.vfx.pushBladeTrail(this.tmpVecA, this.tmpVecB, this.weaponElementColor());
+        }
+      }
+
+      // Fire damage + sparks + hitstop on the EXACT sword impact frame!
+      if (!this.swing.impactFired && this.swing.elapsed >= this.swing.impactTime) {
+        this.swing.impactFired = true;
+        this.resolveMeleeImpact();
+      }
+
+      if (this.swing.elapsed >= this.swing.totalTime) {
+        this.swing.active = false;
+      }
+
+      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+      this.heroActor.root.rotation.y = this.heroFacing;
+      this.heroActor.update(dt);
+      return;
+    }
+
+    // 5. Deliberate Movement (WASD / Mobile Joystick OR Diablo Click-to-Move / Click-to-Attack!)
+    const stick = this.getWorldMoveInput();
+    let isMoving = false;
+
+    if (stick.mag > 0.08) {
+      // Manual WASD/joystick cancels ground click-move
+      if (this.clickTarget?.kind === 'point') this.clickTarget = null;
+      const next = resolveMapCollision(
+        this.heroX + stick.x * moveSpeed * dt,
+        this.heroZ + stick.z * moveSpeed * dt,
+        HERO_BASE_STATS.radius,
+        this.world.map,
+      );
+      this.heroX = next.x;
+      this.heroZ = next.z;
+      this.heroFacing = Math.atan2(stick.x, stick.z);
+      isMoving = true;
+    } else if (this.clickTarget) {
+      if (this.clickTarget.kind === 'enemy') {
+        const targetId = this.clickTarget.id;
+        const target = this.enemies.find((e) => e.id === targetId && !e.dead);
+        if (!target) {
+          this.clickTarget = null;
         } else {
-          this.heroGold += 60;
-          this.spawnLootDrop(s.x, s.z + 1.2, 'rare');
-          this.spawnLabel('약탈의 성소 · 보물 출현!', s.x, 2.2, s.z, '#ffe14d', 1.15);
+          const dx = target.x - this.heroX;
+          const dz = target.z - this.heroZ;
+          const dist = Math.hypot(dx, dz);
+          const engageDist = this.getEffectiveRange() + target.archetype.radius - 0.25;
+          if (dist <= engageDist) {
+            if (this.attackCooldown <= 0) {
+              this.beginMeleeSwing(Math.atan2(dx, dz), target.id, null);
+            } else {
+              this.heroFacing = Math.atan2(dx, dz);
+            }
+          } else {
+            const nx = dx / dist;
+            const nz = dz / dist;
+            const next = resolveMapCollision(
+              this.heroX + nx * moveSpeed * dt,
+              this.heroZ + nz * moveSpeed * dt,
+              HERO_BASE_STATS.radius,
+              this.world.map,
+            );
+            this.heroX = next.x;
+            this.heroZ = next.z;
+            this.heroFacing = Math.atan2(nx, nz);
+            isMoving = true;
+          }
+        }
+      } else if (this.clickTarget.kind === 'destruct') {
+        const destId = this.clickTarget.id;
+        const d = this.world.destructibles.find((x) => x.id === destId && x.alive);
+        if (!d) {
+          this.clickTarget = null;
+        } else {
+          const dx = d.x - this.heroX;
+          const dz = d.z - this.heroZ;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= this.getEffectiveRange() + d.radius - 0.15) {
+            if (this.attackCooldown <= 0) {
+              this.beginMeleeSwing(Math.atan2(dx, dz), null, d.id);
+            } else {
+              this.heroFacing = Math.atan2(dx, dz);
+            }
+          } else {
+            const nx = dx / dist;
+            const nz = dz / dist;
+            const next = resolveMapCollision(
+              this.heroX + nx * moveSpeed * dt,
+              this.heroZ + nz * moveSpeed * dt,
+              HERO_BASE_STATS.radius,
+              this.world.map,
+            );
+            this.heroX = next.x;
+            this.heroZ = next.z;
+            this.heroFacing = Math.atan2(nx, nz);
+            isMoving = true;
+          }
+        }
+      } else if (this.clickTarget.kind === 'point') {
+        // Holding LMB continuously updates ground move target
+        if (this.lmbDown && this.cursorValid && this.hoveredEnemyId === null && this.hoveredDestructId === null) {
+          this.clickTarget.x = this.cursorWorldX;
+          this.clickTarget.z = this.cursorWorldZ;
+        }
+        const dx = this.clickTarget.x - this.heroX;
+        const dz = this.clickTarget.z - this.heroZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.35) {
+          this.clickTarget = null;
+        } else {
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const next = resolveMapCollision(
+            this.heroX + nx * moveSpeed * dt,
+            this.heroZ + nz * moveSpeed * dt,
+            HERO_BASE_STATS.radius,
+            this.world.map,
+          );
+          this.heroX = next.x;
+          this.heroZ = next.z;
+          this.heroFacing = Math.atan2(nx, nz);
+          isMoving = true;
         }
       }
     }
 
-    // Boss Trigger: either reach target kill count OR enter Boss Sanctum!
-    if (!this.bossSpawned) {
-      const distBoss = Math.hypot(layout.bossPoint.x - this.heroX, layout.bossPoint.z - this.heroZ);
-      if (this.zoneKills >= zDef.targetKills || distBoss < 10.5) {
-        this.spawnZoneBoss();
+    if (isMoving) {
+      this.stepSoundTimer -= dt;
+      if (this.stepSoundTimer <= 0) {
+        this.stepSoundTimer = 0.36;
+        this.audio.playFootstep();
       }
+      this.heroActor.play('run', { loop: true, fade: 0.12, speed: 0.92 * speedMult });
+    } else if (this.heroActor.currentAnim !== 'awaken' || this.elapsed > 1.3) {
+      this.heroActor.play('idle', { loop: true, fade: 0.14 });
     }
 
-    // Exit Portal into next zone (or Victory on Zone 3!)
-    if (this.world.isPortalActive()) {
-      const distPortal = Math.hypot(layout.portalPoint.x - this.heroX, layout.portalPoint.z - this.heroZ);
-      if (distPortal < 1.8) {
-        if (this.zoneIndex + 1 < ZONE_ORDER.length) {
-          this.zoneIndex++;
-          this.heroHp = Math.min(this.heroMaxHp, this.heroHp + Math.round(this.heroMaxHp * 0.45));
-          void this.enterZone(ZONE_ORDER[this.zoneIndex]);
-        } else {
-          this.triggerEndModal(true);
-        }
-      }
-    }
+    this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+    this.heroActor.root.rotation.y = this.heroFacing;
+    this.heroActor.update(dt);
   }
 
+  // =========================================================================
+  // Human Adventurer Party AI (Territorial Aggro, Leashing, Telegraphs, Healer!)
+  // =========================================================================
   private updateEnemies(dt: number): void {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -1631,112 +1926,255 @@ export class ArpgGame {
         continue;
       }
 
+      // Selective per-enemy hitstop freeze!
+      if (e.hitstopTimer > 0) {
+        e.hitstopTimer = Math.max(0, e.hitstopTimer - dt);
+        continue;
+      }
+
       e.slowTimer = Math.max(0, e.slowTimer - dt);
-      const dx = this.heroX - e.x;
-      const dz = this.heroZ - e.z;
-      const dist = Math.max(0.01, Math.hypot(dx, dz));
-      const nx = dx / dist;
-      const nz = dz / dist;
+      e.stunTimer = Math.max(0, e.stunTimer - dt);
+      e.staggerTimer = Math.max(0, e.staggerTimer - dt);
 
-      // Apply decaying knockback velocity
-      e.vx *= Math.exp(-dt * 9);
-      e.vz *= Math.exp(-dt * 9);
+      // Apply decaying knockback/pull velocity
+      e.vx *= Math.exp(-dt * 8.2);
+      e.vz *= Math.exp(-dt * 8.2);
 
-      // Boss Telegraphed Slam Windup
-      if (e.windupTimer > 0) {
-        e.windupTimer -= dt;
-        if (e.windupTimer <= 0) {
-          // Detonate boss slam!
-          const slamR = 3.4;
-          this.vfx.emitNova(e.windupX, e.windupZ, slamR, 0xff4238, 0xffe48a);
-          this.audio.playBossRoar();
-          this.addTrauma(0.35);
-          if (Math.hypot(this.heroX - e.windupX, this.heroZ - e.windupZ) <= slamR + 0.45) {
-            this.damagePlayer(e.archetype.damage * 1.3);
-          }
-          // Radial holy bolts on Citadel/Boss!
-          const count = e.archetype.id === 'boss_aurelius' ? 10 : 6;
-          for (let k = 0; k < count; k++) {
-            const ang = (k / count) * Math.PI * 2 + this.elapsed;
-            this.spawnEnemyProjectile(e.x, e.z, ang, Math.round(e.archetype.damage * 0.72), 7.8, 0xff9a38);
-          }
+      const dxHero = this.heroX - e.x;
+      const dzHero = this.heroZ - e.z;
+      const distHero = Math.max(0.01, Math.hypot(dxHero, dzHero));
+      const distFromHome = Math.hypot(e.x - e.homeX, e.z - e.homeZ);
+
+      // Strict Diablo Territorial Aggro & Leash!
+      if (!e.aggroed) {
+        if (distHero <= e.aggroRadius) {
+          this.alertParty(e.partyId);
+        } else {
+          // Stay calmly guarding home room!
+          const res = resolveMapCollision(e.x + e.vx * dt, e.z + e.vz * dt, e.archetype.radius, this.world.map);
+          e.x = res.x;
+          e.z = res.z;
+          e.actor.root.position.set(e.x, 0, e.z);
+          e.actor.update(dt);
+          continue;
+        }
+      } else if (distFromHome > e.leashRadius && distHero > e.aggroRadius * 1.15) {
+        // Leash smoothly back to home territory instead of infinitely chasing across the map!
+        e.aggroed = false;
+        e.pendingCast = null;
+        continue;
+      }
+
+      // If stunned or staggered, ONLY slide from knockback/pull!
+      if (e.stunTimer > 0 || e.staggerTimer > 0) {
+        const res = resolveMapCollision(e.x + e.vx * dt, e.z + e.vz * dt, e.archetype.radius, this.world.map);
+        e.x = res.x;
+        e.z = res.z;
+        e.actor.root.position.set(e.x, 0, e.z);
+        e.actor.update(dt);
+        continue;
+      }
+
+      // Active Telegraphed Cast Resolution!
+      if (e.pendingCast) {
+        e.pendingCast.timer -= dt;
+        if (e.pendingCast.timer <= 0) {
+          this.resolveEnemyCast(e);
         }
         e.actor.update(dt);
         continue;
       }
 
-      // Movement & separation
+      const nx = dxHero / distHero;
+      const nz = dzHero / distHero;
       const slowMult = e.slowTimer > 0 ? 0.55 : 1.0;
-      const swiftAffix = e.affix === 'swift' ? 1.32 : 1.0;
-      const desiredRange = e.archetype.role === 'ranged' || e.archetype.role === 'caster'
-        ? e.archetype.attackRange * 0.72
-        : e.archetype.attackRange * 0.78;
+
+      // Cleric Healer AI: prioritize healing wounded Human Adventurers in her party!
+      e.attackTimer -= dt;
+      if (e.archetype.role === 'healer' && e.attackTimer <= 0) {
+        const wounded = this.findWoundedPartyMate(e.partyId, e.id);
+        if (wounded) {
+          e.attackTimer = e.archetype.attackCooldown;
+          e.facing = Math.atan2(wounded.x - e.x, wounded.z - e.z);
+          e.actor.root.rotation.y = e.facing;
+          e.actor.play('magic_cast', { loop: false, fade: 0.08, force: true });
+          const healAmt = Math.min(wounded.maxHp - wounded.hp, 36);
+          wounded.hp += healAmt;
+          this.audio.playClericHeal();
+          this.vfx.emitHealBeam(e.x, e.z, wounded.x, wounded.z);
+          this.spawnLabel(`+${healAmt} 치유`, wounded.x, 1.9, wounded.z, '#ffe478', 1.0);
+          e.actor.update(dt);
+          continue;
+        }
+      }
+
+      // Movement toward desired engagement range + peer separation
+      const desiredRange =
+        e.archetype.role === 'ranged' || e.archetype.role === 'mage' || e.archetype.role === 'healer'
+          ? e.archetype.attackRange * 0.78
+          : e.archetype.attackRange * 0.82;
 
       let moveX = e.vx;
       let moveZ = e.vz;
       let isMoving = false;
-      if (dist > desiredRange && dist < 24) {
-        const spd = e.archetype.speed * slowMult * swiftAffix;
+      if (distHero > desiredRange) {
+        const spd = e.archetype.speed * slowMult;
         moveX += nx * spd;
         moveZ += nz * spd;
         isMoving = true;
+      } else if ((e.archetype.role === 'ranged' || e.archetype.role === 'mage' || e.archetype.role === 'healer') && distHero < 3.6) {
+        // Ranged/casters gently kite backward if skeleton closes in
+        const spd = e.archetype.speed * 0.65 * slowMult;
+        moveX -= nx * spd;
+        moveZ -= nz * spd;
+        isMoving = true;
       }
 
-      // Soft peer separation so human packs fan out nicely
       for (let j = 0; j < this.enemies.length; j++) {
         if (i === j || this.enemies[j].dead) continue;
         const o = this.enemies[j];
         const sdx = e.x - o.x;
         const sdz = e.z - o.z;
         const sd = Math.hypot(sdx, sdz);
-        const minSep = e.archetype.radius + o.archetype.radius;
+        const minSep = e.archetype.radius + o.archetype.radius + 0.12;
         if (sd > 0.001 && sd < minSep) {
-          const push = (minSep - sd) * 4.5;
+          const push = (minSep - sd) * 4.2;
           moveX += (sdx / sd) * push;
           moveZ += (sdz / sd) * push;
         }
       }
 
-      const resolved = resolveWorldCollision(e.x + moveX * dt, e.z + moveZ * dt, e.archetype.radius, this.world.layout);
+      const resolved = resolveMapCollision(e.x + moveX * dt, e.z + moveZ * dt, e.archetype.radius, this.world.map);
       e.x = resolved.x;
       e.z = resolved.z;
       e.facing = Math.atan2(nx, nz);
       e.actor.root.position.set(e.x, 0, e.z);
       e.actor.root.rotation.y = e.facing;
-      if (e.auraMesh) {
-        e.auraMesh.position.set(e.x, 0.05, e.z);
-        e.auraMesh.rotation.z += dt * 1.4;
-      }
 
-      // Attack AI
-      e.attackTimer -= dt;
-      if (e.attackTimer <= 0 && dist <= e.archetype.attackRange + 0.6) {
+      // Initiate Telegraphed Attacks (Ground Circles, Cones, Sniper Aim Lines!)
+      if (e.attackTimer <= 0 && distHero <= e.archetype.attackRange + 0.5) {
         e.attackTimer = e.archetype.attackCooldown;
-        if (e.archetype.isBoss) {
-          // Boss cycles telegraphed slam & direct strike
-          e.windupTimer = 0.92;
-          e.windupX = this.heroX;
-          e.windupZ = this.heroZ;
-          this.vfx.spawnTelegraph(e.windupX, e.windupZ, 3.4, 0.92);
-          e.actor.play('melee_chop', { loop: false, fade: 0.08, speed: 0.85, force: true });
-        } else if (e.archetype.role === 'ranged' || e.archetype.role === 'caster') {
-          e.actor.play(e.archetype.role === 'caster' ? 'magic_shoot' : 'bow_shoot', { loop: false, fade: 0.08, force: true });
-          const col = e.archetype.role === 'caster' ? 0xff7030 : 0xffdf7a;
-          this.spawnEnemyProjectile(e.x, e.z, e.facing, e.archetype.damage, 8.2, col);
-        } else {
-          e.actor.play('melee_slash', { loop: false, fade: 0.08, force: true });
-          if (dist <= e.archetype.attackRange + 0.5) {
-            this.damagePlayer(e.archetype.damage);
-          }
-        }
-      } else if (e.attackTimer < e.archetype.attackCooldown - 0.35) {
+        this.startEnemyTelegraph(e);
+      } else if (e.attackTimer < e.archetype.attackCooldown - 0.45) {
         e.actor.play(isMoving ? 'run' : 'idle', { loop: true, fade: 0.14 });
       }
 
-      // Stagger animation mixer updates on distant mobs to keep mobile 60fps rock-solid!
-      const farSkip = dist > 11 && ((this.frameCounter + e.id) & 1) === 1;
-      e.actor.update(dt * (farSkip ? 0 : dist > 11 ? 2 : 1), farSkip);
+      e.actor.update(dt);
     }
+  }
+
+  private startEnemyTelegraph(e: ActiveEnemy): void {
+    const role = e.archetype.role;
+    if (role === 'mage' || role === 'healer') {
+      // Delayed Fire/Light AoE Ground Circle (1.25s telegraph -> dodge with F!)
+      const r = role === 'mage' ? 2.6 : 2.1;
+      const dur = 1.25;
+      e.pendingCast = { kind: 'circle', timer: dur, x: this.heroX, z: this.heroZ, facing: e.facing, radius: r, damage: e.archetype.damage };
+      this.vfx.spawnCircleTelegraph(this.heroX, this.heroZ, r, dur, role === 'mage' ? 0xff4228 : 0xffcc48);
+      this.audio.playEnemyCast();
+      e.actor.play('magic_cast', { loop: false, fade: 0.08, force: true });
+    } else if (role === 'ranged') {
+      // Crossbow Ranger Sniper Aim Laser (0.95s telegraph!)
+      const dur = 0.95;
+      e.pendingCast = { kind: 'line', timer: dur, x: e.x, z: e.z, facing: e.facing, radius: 11.5, damage: e.archetype.damage };
+      this.vfx.spawnAimLine(e.x, e.z, e.facing, 11.5, dur);
+      e.actor.play('bow_shoot', { loop: false, fade: 0.08, speed: 0.7, force: true });
+    } else if (role === 'tank') {
+      // Shield Knight Frontal Cone Bash (0.85s telegraph!)
+      const dur = 0.85;
+      const r = 3.2;
+      const arc = 1.35;
+      e.pendingCast = { kind: 'cone', timer: dur, x: e.x, z: e.z, facing: e.facing, radius: r, arc, damage: e.archetype.damage };
+      this.vfx.spawnConeTelegraph(e.x, e.z, e.facing, r, arc, dur, 0xff5a36);
+      e.actor.play('block', { loop: false, fade: 0.08, speed: 0.85, force: true });
+    } else if (role === 'boss') {
+      // Boss Paladin Commander Alaric: alternates Consecrated Leap Circle & Radiant Cone Cleave!
+      const useCircle = Math.random() < 0.55;
+      if (useCircle) {
+        const dur = 1.05;
+        const r = 3.6;
+        e.pendingCast = { kind: 'circle', timer: dur, x: this.heroX, z: this.heroZ, facing: e.facing, radius: r, damage: Math.round(e.archetype.damage * 1.25) };
+        this.vfx.spawnCircleTelegraph(this.heroX, this.heroZ, r, dur, 0xffa62b);
+        e.actor.play('chop_heavy', { loop: false, fade: 0.08, speed: 0.82, force: true });
+      } else {
+        const dur = 0.9;
+        const r = 4.2;
+        const arc = 1.65;
+        e.pendingCast = { kind: 'cone', timer: dur, x: e.x, z: e.z, facing: e.facing, radius: r, arc, damage: e.archetype.damage };
+        this.vfx.spawnConeTelegraph(e.x, e.z, e.facing, r, arc, dur, 0xff3b2f);
+        e.actor.play('slash_horiz', { loop: false, fade: 0.08, speed: 0.85, force: true });
+      }
+    } else if (e.archetype.id === 'berserker') {
+      // Berserker heavy circular axe slam (0.95s telegraph!)
+      const dur = 0.95;
+      const r = 2.8;
+      e.pendingCast = { kind: 'circle', timer: dur, x: this.heroX, z: this.heroZ, facing: e.facing, radius: r, damage: e.archetype.damage };
+      this.vfx.spawnCircleTelegraph(this.heroX, this.heroZ, r, dur, 0xff3b2f);
+      e.actor.play('chop_heavy', { loop: false, fade: 0.08, speed: 0.85, force: true });
+    } else {
+      // Footman deliberate melee strike with 0.35s windup
+      e.pendingCast = { kind: 'melee', timer: 0.35, x: e.x, z: e.z, facing: e.facing, radius: e.archetype.attackRange + 0.55, damage: e.archetype.damage };
+      e.actor.play('slash_horiz', { loop: false, fade: 0.08, speed: 1.0, force: true });
+    }
+  }
+
+  private resolveEnemyCast(e: ActiveEnemy): void {
+    const c = e.pendingCast;
+    e.pendingCast = null;
+    if (!c) return;
+
+    if (c.kind === 'circle') {
+      this.vfx.emitNova(c.x, c.z, c.radius, e.archetype.role === 'boss' ? 0xffb347 : 0xff4526, 0xfff2c2);
+      this.audio.playChargeSlam();
+      if (Math.hypot(this.heroX - c.x, this.heroZ - c.z) <= c.radius + 0.3) {
+        this.damagePlayer(c.damage);
+      }
+      if (e.archetype.isBoss) {
+        // Boss fires 6 slow golden holy bolts after slam!
+        for (let k = 0; k < 6; k++) {
+          const ang = (k / 6) * Math.PI * 2 + this.elapsed;
+          this.spawnEnemyBolt(c.x, c.z, ang, Math.round(c.damage * 0.55), 7.2, 0xffcf5c);
+        }
+      }
+    } else if (c.kind === 'cone') {
+      this.vfx.emitSlashBurst(c.x, c.z, c.facing, 0xff7040, c.radius * 1.15);
+      this.audio.playSwordSwing(2, true);
+      const dx = this.heroX - c.x;
+      const dz = this.heroZ - c.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= c.radius + 0.35) {
+        const dot = dist > 0.01 ? (dx * Math.sin(c.facing) + dz * Math.cos(c.facing)) / dist : 1;
+        if (dot >= Math.cos((c.arc ?? 1.4) * 0.55)) {
+          this.damagePlayer(c.damage);
+        }
+      }
+    } else if (c.kind === 'line') {
+      this.audio.playSwordSwing(0, false);
+      this.spawnEnemyBolt(e.x, e.z, c.facing, c.damage, 15.0, 0xffe299);
+    } else if (c.kind === 'melee') {
+      if (Math.hypot(this.heroX - e.x, this.heroZ - e.z) <= c.radius) {
+        this.damagePlayer(c.damage);
+      }
+    }
+  }
+
+  private spawnEnemyBolt(x: number, z: number, angle: number, damage: number, speed: number, color: number): void {
+    const mat = new THREE.MeshBasicMaterial({ color, toneMapped: false });
+    const mesh = new THREE.Mesh(this.enemyShotGeo, mat);
+    mesh.position.set(x, 1.05, z);
+    mesh.rotation.y = angle;
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      x,
+      y: 1.05,
+      z,
+      vx: Math.sin(angle) * speed,
+      vz: Math.cos(angle) * speed,
+      damage,
+      life: 1.6,
+      radius: 0.35,
+    });
   }
 
   private updateProjectiles(dt: number): void {
@@ -1747,47 +2185,14 @@ export class ArpgGame {
       p.z += p.vz * dt;
       p.mesh.position.set(p.x, p.y, p.z);
 
-      // Wall collision
-      const clamped = resolveWorldCollision(p.x, p.z, 0.15, this.world.layout);
-      if (Math.hypot(clamped.x - p.x, clamped.z - p.z) > 0.05 || p.life <= 0) {
+      const clamped = resolveMapCollision(p.x, p.z, 0.15, this.world.map);
+      if (Math.hypot(clamped.x - p.x, clamped.z - p.z) > 0.06 || p.life <= 0) {
         this.removeProjectile(i);
         continue;
       }
-
-      if (p.fromPlayer) {
-        // Check destructibles
-        this.hitDestructiblesInRadius(p.x, p.z, p.radius + 0.3, p.damage);
-
-        // Check enemies
-        let consumed = false;
-        for (const e of this.enemies) {
-          if (e.dead || p.hitSet.has(e.id)) continue;
-          if (Math.hypot(e.x - p.x, e.z - p.z) <= p.radius + e.archetype.radius) {
-            p.hitSet.add(e.id);
-            this.damageEnemy(e, p.damage, p.crit, p.color, 3.2);
-            if (p.aoeRadius) {
-              this.vfx.emitNova(p.x, p.z, p.aoeRadius, p.color, 0xffffff);
-              for (const other of this.enemies) {
-                if (!other.dead && other.id !== e.id && Math.hypot(other.x - p.x, other.z - p.z) <= p.aoeRadius + other.archetype.radius) {
-                  this.damageEnemy(other, Math.round(p.damage * 0.6), false, p.color, 2.2, false);
-                }
-              }
-            }
-            if (p.pierceLeft > 0) {
-              p.pierceLeft--;
-            } else {
-              consumed = true;
-              break;
-            }
-          }
-        }
-        if (consumed) this.removeProjectile(i);
-      } else {
-        // Enemy projectile vs Hero
-        if (Math.hypot(this.heroX - p.x, this.heroZ - p.z) <= p.radius + 0.48) {
-          this.damagePlayer(p.damage);
-          this.removeProjectile(i);
-        }
+      if (Math.hypot(this.heroX - p.x, this.heroZ - p.z) <= p.radius + HERO_BASE_STATS.radius) {
+        this.damagePlayer(p.damage);
+        this.removeProjectile(i);
       }
     }
   }
@@ -1799,9 +2204,67 @@ export class ArpgGame {
     this.projectiles.splice(idx, 1);
   }
 
+  private damagePlayer(rawAmount: number): void {
+    if (this.hurtGrace > 0 || this.mode !== 'play') return;
+    const dr = this.colossusTimer > 0 ? 0.65 : 1.0;
+    const dmg = Math.max(1, Math.round(rawAmount * dr));
+    this.heroHp = Math.max(0, this.heroHp - dmg);
+    this.hurtGrace = 0.52;
+    this.heroActor?.triggerHitFlash(0.11, 0.18);
+    this.audio.playPlayerHurt();
+    this.addCameraPunch(0, 0, 0.35);
+    this.spawnLabel(`-${dmg}`, this.heroX, 2.0, this.heroZ, '#ff555c', 1.12);
+    if (this.heroHp <= 0) {
+      this.heroActor?.play('death', { loop: false, fade: 0.06, force: true });
+      this.triggerEndModal(false);
+    }
+  }
+
+  private findWoundedPartyMate(partyId: string, selfId: number): ActiveEnemy | null {
+    let best: ActiveEnemy | null = null;
+    let lowestPct = 0.78;
+    for (const e of this.enemies) {
+      if (e.dead || e.partyId !== partyId || e.id === selfId) continue;
+      const pct = e.hp / e.maxHp;
+      if (pct < lowestPct) {
+        lowestPct = pct;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private findNearestEnemy(maxRange: number): ActiveEnemy | null {
+    let best: ActiveEnemy | null = null;
+    let bestD = maxRange;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.x - this.heroX, e.z - this.heroZ);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private findNearestDestructible(maxRange: number): ActiveDestructible | null {
+    let best: ActiveDestructible | null = null;
+    let bestD = maxRange;
+    for (const d of this.world.destructibles) {
+      if (!d.alive) continue;
+      const dist = Math.hypot(d.x - this.heroX, d.z - this.heroZ);
+      if (dist < bestD) {
+        bestD = dist;
+        best = d;
+      }
+    }
+    return best;
+  }
+
   private updateLoots(dt: number): void {
     let closest: DroppedLoot | null = null;
-    let bestDist = 2.6;
+    let bestDist = 2.7;
     for (const l of this.loots) {
       if (l.weaponMesh) {
         l.weaponMesh.rotation.y += dt * 1.8;
@@ -1824,11 +2287,12 @@ export class ArpgGame {
         this.lootPillEl.style.setProperty('--rar-col', col.hex);
         this.lootPillEl.innerHTML = `
           <div class="loot-info">
-            <span class="loot-rar">${col.label}</span>
+            <span class="loot-rar">${col.label} 무장</span>
             <strong>${closest.item.name}</strong>
-            <span>공격 ${closest.item.damage} ${deltaStr}</span>
+            <span>공격 ${closest.item.damage} ${deltaStr} · ${closest.item.flavor}</span>
           </div>
-          <button type="button" class="loot-equip-btn" id="arpg-equip-btn">장착 <kbd>E</kbd></button>`;
+          <button type="button" class="loot-equip-btn" id="arpg-equip-btn">장착</button>
+        `;
         this.lootPillEl.querySelector('#arpg-equip-btn')!.addEventListener('click', () => {
           if (this.nearbyLoot) this.equipLoot(this.nearbyLoot);
         });
@@ -1838,152 +2302,233 @@ export class ArpgGame {
     }
   }
 
-  private damagePlayer(amount: number): void {
-    if (this.hurtGrace > 0 || this.mode !== 'play') return;
-    const dmg = Math.max(1, Math.round(amount));
-    this.heroHp = Math.max(0, this.heroHp - dmg);
-    this.hurtGrace = 0.55;
-    this.heroActor?.triggerHitFlash(0.11);
-    this.audio.playPlayerHurt();
-    this.addTrauma(0.32);
-    this.spawnLabel(`-${dmg}`, this.heroX, 1.9, this.heroZ, '#ff5a66', 1.1);
-    if (this.heroHp <= 0) {
-      this.heroActor?.play('death', { loop: false, fade: 0.06, force: true });
-      this.triggerEndModal(false);
-    }
-  }
-
-  private findNearestEnemy(maxRange: number): ActiveEnemy | null {
-    let best: ActiveEnemy | null = null;
-    let bestDist = maxRange;
-    for (const e of this.enemies) {
-      if (e.dead) continue;
-      const d = Math.hypot(e.x - this.heroX, e.z - this.heroZ);
-      if (d < bestDist) {
-        bestDist = d;
-        best = e;
+  private updateHoverRing(): void {
+    const enemyId = this.hoveredEnemyId ?? (this.clickTarget?.kind === 'enemy' ? this.clickTarget.id : null);
+    if (enemyId !== null) {
+      const e = this.enemies.find((x) => x.id === enemyId && !x.dead);
+      if (e) {
+        this.hoverRing.visible = true;
+        this.hoverRing.position.set(e.x, 0.05, e.z);
+        this.hoverRing.scale.setScalar(e.archetype.scale * 1.12);
+        (this.hoverRing.material as THREE.MeshBasicMaterial).color.setHex(0xe84238);
+        return;
       }
     }
-    return best;
+    const destId = this.hoveredDestructId ?? (this.clickTarget?.kind === 'destruct' ? this.clickTarget.id : null);
+    if (destId !== null) {
+      const d = this.world.destructibles.find((x) => x.id === destId && x.alive);
+      if (d) {
+        this.hoverRing.visible = true;
+        this.hoverRing.position.set(d.x, 0.05, d.z);
+        this.hoverRing.scale.setScalar(d.radius * 1.35);
+        (this.hoverRing.material as THREE.MeshBasicMaterial).color.setHex(0xe6b84c);
+        return;
+      }
+    }
+    this.hoverRing.visible = false;
   }
 
   private syncBlobShadows(): void {
     const entries: Array<{ x: number; z: number; scale: number }> = [];
-    if (this.heroActor) entries.push({ x: this.heroX, z: this.heroZ, scale: 1.5 });
+    if (this.heroActor) entries.push({ x: this.heroX, z: this.heroZ, scale: 1.5 * (1 + this.colossusVisualRatio * 0.48) });
     for (const e of this.enemies) {
       if (!e.dead) entries.push({ x: e.x, z: e.z, scale: 1.45 * e.archetype.scale });
     }
     this.vfx.syncBlobShadows(entries);
   }
 
-  private addTrauma(amount: number): void {
-    this.camTrauma = Math.min(1, this.camTrauma + amount);
+  private addCameraPunch(dx: number, dz: number, shake: number): void {
+    this.camPunchX += dx;
+    this.camPunchZ += dz;
+    this.camShake = Math.min(1.0, this.camShake + shake);
   }
 
-  private addRecoil(dx: number, dz: number): void {
-    this.camRecoilX += dx;
-    this.camRecoilZ += dz;
+  private showBanner(title: string, subtitle: string): void {
+    this.bannerEl.hidden = false;
+    this.bannerEl.innerHTML = `<strong>${title}</strong><span>${subtitle}</span>`;
+    this.bannerTimer = 2.6;
   }
 
+  private triggerEndModal(victory: boolean): void {
+    this.mode = victory ? 'victory' : 'dead';
+    this.modalEl.hidden = false;
+    this.modalEl.innerHTML = `
+      <div class="modal-card">
+        <h2>${victory ? 'CATACOMBS RECLAIMED' : 'SHATTERED BONES'}</h2>
+        <p>${
+          victory
+            ? `모든 인간 원정대(${this.world.map.parties.length}개 파티)를 처단하고 지하묘역을 지켜냈습니다.<br/>획득 금화 ${this.heroGold}G · 최종 무장 ${this.heroWeapon.name}`
+            : `인간 원정대에게 쓰러졌습니다. 구르기(F)로 장판을 피하고, 망자의 손아귀(W)로 치유사와 마법사를 먼저 끌어당겨 보세요.`
+        }</p>
+        <button type="button" class="play-cta" id="arpg-retry-btn">다시 출격</button>
+      </div>
+    `;
+    this.modalEl.querySelector('#arpg-retry-btn')!.addEventListener('click', () => {
+      this.audio.playUiClick();
+      void this.startNewRun();
+    });
+  }
+
+  // =========================================================================
+  // HUD Sync, Diablo Target Plate & Non-Rectangular Minimap
+  // =========================================================================
   private syncHud(): void {
     const hpPct = Math.max(0, Math.min(100, (this.heroHp / Math.max(1, this.heroMaxHp)) * 100));
     this.hpFillEl.style.height = `${hpPct}%`;
-    this.hpTextEl.textContent = `${Math.ceil(this.heroHp)}`;
-
-    const soulPct = Math.min(100, (this.heroSouls / Math.max(1, this.nextUpgradeSouls)) * 100);
-    this.soulFillEl.style.width = `${soulPct}%`;
+    this.hpNumEl.textContent = `${Math.ceil(this.heroHp)}`;
 
     this.goldEl.textContent = `${this.heroGold}`;
-    const zDef = ZONES[ZONE_ORDER[this.zoneIndex]];
-    this.killsEl.textContent = this.bossSpawned
-      ? (this.bossSlain ? '차원문 개방!' : '보스 출현!')
-      : `${Math.min(this.zoneKills, zDef.targetKills)}/${zDef.targetKills}`;
+    this.partyCountEl.textContent = `${this.defeatedParties.size}/${this.world.map.parties.length}`;
+    this.xpFillEl.style.width = `${Math.min(100, (this.heroXp / Math.max(1, this.nextSkillPointXp)) * 100)}%`;
 
-    // Dash & Ult cooldown display
-    this.dashBtnEl.classList.toggle('on-cd', this.dashCooldown > 0);
-    this.dashCdEl.textContent = this.dashCooldown > 0 ? this.dashCooldown.toFixed(1) : '';
-    this.ultBtnEl.classList.toggle('on-cd', this.ultCooldown > 0);
-    this.ultBtnEl.classList.toggle('ready', this.ultCooldown <= 0);
-    this.ultCdEl.textContent = this.ultCooldown > 0 ? Math.ceil(this.ultCooldown).toString() : '';
-
-    if (this.activeBoss && !this.activeBoss.dead) {
-      const bpct = Math.max(0, (this.activeBoss.hp / this.activeBoss.maxHp) * 100);
-      this.bossFillEl.style.width = `${bpct}%`;
+    // Colossus Active Timer Bar
+    if (this.colossusTimer > 0) {
+      this.colossusBarEl.hidden = false;
+      this.colossusFillEl.style.width = `${(this.colossusTimer / this.colossusDuration) * 100}%`;
+    } else {
+      this.colossusBarEl.hidden = true;
     }
 
-    // Draw compact 3x3 Fog-of-War Minimap (every 6 frames -> zero perf cost!)
-    if ((this.frameCounter % 6) === 0 && this.world.layout) {
-      this.drawMinimap(this.world.layout);
+    // Update Q/W/E/R/D/F cooldown sweeps
+    for (const key of ['Q', 'W', 'E', 'R', 'D', 'F'] as SkillSlotKey[]) {
+      const cd = this.cooldowns[key];
+      const maxCd = SKILL_SPECS[key].cooldown;
+      const btn = this.slotButtons.get(key)!;
+      const mask = this.slotMasks.get(key)!;
+      const txt = this.slotCdTexts.get(key)!;
+
+      btn.classList.toggle('on-cd', cd > 0);
+      btn.classList.toggle('active-ch', (key === 'Q' && this.isChannelingWhirlwind) || (key === 'R' && this.colossusTimer > 0));
+      if (cd > 0 && maxCd > 0) {
+        mask.style.transform = `scaleY(${Math.min(1, cd / maxCd)})`;
+        txt.textContent = cd >= 10 ? Math.ceil(cd).toString() : cd.toFixed(1);
+      } else {
+        mask.style.transform = 'scaleY(0)';
+        txt.textContent = '';
+      }
+    }
+
+    // Top-Center Diablo Target Plate (hovered or active enemy / destructible / aggroed boss!)
+    const clickedEnemyId = this.clickTarget?.kind === 'enemy' ? this.clickTarget.id : null;
+    const targetEnemy =
+      this.enemies.find((e) => !e.dead && e.id === this.hoveredEnemyId) ??
+      (clickedEnemyId !== null ? this.enemies.find((e) => !e.dead && e.id === clickedEnemyId) : undefined) ??
+      this.enemies.find((e) => !e.dead && e.aggroed && e.archetype.isBoss);
+
+    if (targetEnemy) {
+      this.targetPlateEl.hidden = false;
+      this.targetPlateEl.classList.toggle('is-boss', Boolean(targetEnemy.archetype.isBoss));
+      this.targetPlateEl.classList.remove('is-destruct');
+      this.targetNameEl.textContent = targetEnemy.archetype.name;
+      this.targetRoleEl.textContent = `[${targetEnemy.archetype.roleLabel} · ${targetEnemy.partyName}]`;
+      this.targetFillEl.style.width = `${Math.max(0, (targetEnemy.hp / targetEnemy.maxHp) * 100)}%`;
+      this.targetHpNumEl.textContent = `${Math.ceil(targetEnemy.hp)} / ${targetEnemy.maxHp}`;
+    } else {
+      const clickedDestId = this.clickTarget?.kind === 'destruct' ? this.clickTarget.id : null;
+      const targetDest =
+        this.world.destructibles.find((d) => d.alive && d.id === this.hoveredDestructId) ??
+        (clickedDestId !== null ? this.world.destructibles.find((d) => d.alive && d.id === clickedDestId) : undefined);
+      if (targetDest) {
+        this.targetPlateEl.hidden = false;
+        this.targetPlateEl.classList.remove('is-boss');
+        this.targetPlateEl.classList.add('is-destruct');
+        this.targetNameEl.textContent = targetDest.name;
+        this.targetRoleEl.textContent = '[좌클릭 파괴 가능]';
+        this.targetFillEl.style.width = '100%';
+        this.targetHpNumEl.textContent = '';
+      } else {
+        this.targetPlateEl.hidden = true;
+      }
+    }
+
+    if ((this.frameCounter % 6) === 0 && this.world.map) {
+      this.drawMinimap(this.world.map);
     }
   }
 
-  private drawMinimap(layout: ZoneLayout): void {
+  private drawMinimap(map: CatacombMap): void {
     const ctx = this.minimapCtx;
     const size = this.minimapCanvas.width;
     ctx.clearRect(0, 0, size, size);
-    const cell = size / GRID_COLS;
+    const cellPx = size / MAP_COLS;
 
-    for (const c of layout.chunks) {
-      const x = c.col * cell;
-      const y = c.row * cell;
-      ctx.fillStyle = c.isBoss
-        ? (c.visited ? 'rgba(215, 58, 52, 0.55)' : 'rgba(120, 38, 42, 0.35)')
-        : c.visited
-          ? 'rgba(130, 165, 210, 0.36)'
-          : 'rgba(255, 255, 255, 0.08)';
-      ctx.fillRect(x + 2, y + 2, cell - 4, cell - 4);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.strokeRect(x + 2, y + 2, cell - 4, cell - 4);
+    for (let r = 0; r < MAP_ROWS; r++) {
+      for (let c = 0; c < MAP_COLS; c++) {
+        const code = map.grid[r][c];
+        if (code === '.') continue;
+        const seen = this.visitedCells.has(`${c},${r}`);
+        ctx.fillStyle =
+          code === 'B'
+            ? seen
+              ? 'rgba(195, 58, 52, 0.7)'
+              : 'rgba(110, 34, 34, 0.35)'
+            : seen
+              ? 'rgba(168, 152, 122, 0.45)'
+              : 'rgba(95, 92, 104, 0.22)';
+        ctx.fillRect(c * cellPx + 0.5, r * cellPx + 0.5, cellPx - 1, cellPx - 1);
+      }
     }
 
-    // Shrines
-    for (const s of this.world.shrines) {
-      if (s.used) continue;
-      const mx = ((s.x + 24) / 48) * size;
-      const my = ((s.z + 24) / 48) * size;
-      ctx.fillStyle = '#ffd84a';
+    // Living enemy party markers
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const mx = (e.x / TILE_SIZE + MAP_COLS * 0.5) * cellPx;
+      const my = (e.z / TILE_SIZE + MAP_ROWS * 0.5) * cellPx;
+      ctx.fillStyle = e.archetype.isBoss ? '#ff3b30' : e.archetype.role === 'healer' ? '#ffe066' : '#e07a52';
       ctx.beginPath();
-      ctx.arc(mx, my, 2.5, 0, Math.PI * 2);
+      ctx.arc(mx, my, e.archetype.isBoss ? 3.2 : 2.0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Boss / Portal dot
-    const bx = ((layout.bossPoint.x + 24) / 48) * size;
-    const by = ((layout.bossPoint.z + 24) / 48) * size;
-    ctx.fillStyle = this.world.isPortalActive() ? '#55e8ff' : '#ff4c42';
-    ctx.beginPath();
-    ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
-    ctx.fill();
-
     // Hero dot
-    const hx = ((this.heroX + 24) / 48) * size;
-    const hy = ((this.heroZ + 24) / 48) * size;
+    const hx = (this.heroX / TILE_SIZE + MAP_COLS * 0.5) * cellPx;
+    const hy = (this.heroZ / TILE_SIZE + MAP_ROWS * 0.5) * cellPx;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(hx, hy, 3.4, 0, Math.PI * 2);
+    ctx.arc(hx, hy, 3.0, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  private drawWorldEnemyHpBars(): void {
+    const ctx = this.fxCtx;
+    for (const e of this.enemies) {
+      if (e.dead || (!e.aggroed && e.hp >= e.maxHp)) continue;
+      this.tmpProj.set(e.x, 2.25 * e.archetype.scale, e.z).project(this.camera);
+      if (this.tmpProj.z > 1) continue;
+      const sx = (this.tmpProj.x * 0.5 + 0.5) * this.viewW;
+      const sy = (-this.tmpProj.y * 0.5 + 0.5) * this.viewH;
+      const w = e.archetype.isBoss ? 68 : 42;
+      const h = e.archetype.isBoss ? 7 : 5;
+      const pct = Math.max(0, e.hp / e.maxHp);
+
+      ctx.fillStyle = 'rgba(8, 8, 12, 0.85)';
+      ctx.fillRect(sx - w * 0.5 - 1, sy - 1, w + 2, h + 2);
+      ctx.fillStyle = e.archetype.role === 'healer' ? '#e8c448' : e.archetype.isBoss ? '#ff7c2b' : '#d63232';
+      ctx.fillRect(sx - w * 0.5, sy, w * pct, h);
+    }
+  }
+
   private renderFrame(renderDt: number): void {
-    const shake = this.camTrauma * this.camTrauma * 0.45;
-    const sx = (Math.sin(this.elapsed * 55) * shake) + this.camRecoilX;
-    const sz = (Math.cos(this.elapsed * 63) * shake) + this.camRecoilZ;
+    const shakeMag = this.camShake * this.camShake * 0.72;
+    const sx = (Math.random() - 0.5) * 2 * shakeMag + this.camPunchX;
+    const sz = (Math.random() - 0.5) * 2 * shakeMag + this.camPunchZ;
 
     const focusX = this.camX + sx;
     const focusZ = this.camZ + sz;
 
-    // Classic 45° Diablo isometric orthographic framing
     this.camera.position.set(focusX + 14.5, 19.5, focusZ + 14.5);
-    this.camera.lookAt(focusX, 0.8, focusZ);
+    this.camera.lookAt(focusX, 0.7, focusZ);
 
-    // Keep shadow frustum & hero lantern centered on the action
     this.sunLight.position.set(focusX - 12, 26, focusZ + 14);
     this.sunLight.target.position.set(focusX, 0, focusZ);
     this.sunLight.target.updateMatrixWorld();
-    this.heroLight.position.set(this.heroX, 3.0, this.heroZ);
+    this.heroLight.position.set(this.heroX, 3.1, this.heroZ);
 
     this.renderer.render(this.scene, this.camera);
     this.floatingText.updateAndRender(renderDt, this.camera);
+    if (this.mode === 'play') {
+      this.drawWorldEnemyHpBars();
+    }
   }
 
   private spawnLabel(text: string, x: number, y: number, z: number, color: string, scale = 1): void {

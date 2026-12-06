@@ -1,0 +1,319 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import type { CatacombMap, DestructibleSpec } from './DungeonMap';
+
+export interface ActiveDestructible extends DestructibleSpec {
+  mesh: THREE.Object3D;
+  alive: boolean;
+  hitFlash: number;
+}
+
+interface TorchFlame {
+  mesh: THREE.Sprite;
+  baseY: number;
+  phase: number;
+  baseScale: number;
+}
+
+const MAX_TORCH_LIGHTS = 5;
+
+/**
+ * 100% 3D KayKit Dungeon Remastered 1.1 World Renderer:
+ * - ZERO flat 2D canvas floor planes! Every walkable tile is an instanced 3D KayKit floor tile.
+ * - Sub-floor abyss plane sits beneath iron floor grates for dramatic depth.
+ * - Live flickering 3D torch flames + pooled warm PointLights tracking nearest torches.
+ * - Interactive destructible meshes supporting direct left-click raycast & hit-squash feedback.
+ */
+export class DungeonWorld {
+  private readonly loader = new GLTFLoader();
+  private readonly templateCache = new Map<string, THREE.Group>();
+  private readonly root = new THREE.Group();
+  private readonly torchLights: THREE.PointLight[] = [];
+  private readonly torchFlames: TorchFlame[] = [];
+  private readonly dustPoints: THREE.Points;
+
+  public map!: CatacombMap;
+  public destructibles: ActiveDestructible[] = [];
+  public readonly floorClickPlane: THREE.Mesh;
+
+  private flameTexture: THREE.CanvasTexture;
+  private time = 0;
+
+  constructor(scene: THREE.Scene) {
+    this.root.name = 'CatacombWorld';
+    scene.add(this.root);
+
+    this.flameTexture = this.createFlameTexture();
+
+    // Invisible mathematical ground plane at y=0 strictly for instant 0-cost mouse click raycasting!
+    this.floorClickPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(160, 160),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    this.floorClickPlane.rotation.x = -Math.PI / 2;
+    this.floorClickPlane.position.y = 0;
+    scene.add(this.floorClickPlane);
+
+    // Pooled warm dynamic dungeon torch lights (budget-capped for rock-solid 60fps on mobile!)
+    for (let i = 0; i < MAX_TORCH_LIGHTS; i++) {
+      const pl = new THREE.PointLight(0xff8e3c, 0, 15, 1.45);
+      pl.castShadow = false;
+      scene.add(pl);
+      this.torchLights.push(pl);
+    }
+
+    // Subtle atmospheric floating dungeon dust motes & ember specks
+    const count = 90;
+    const pos = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 58;
+      pos[i * 3 + 1] = 0.5 + Math.random() * 4.5;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 58;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: 0xffcfa0,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.dustPoints = new THREE.Points(dustGeo, dustMat);
+    scene.add(this.dustPoints);
+  }
+
+  private createFlameTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(32, 38, 2, 32, 32, 28);
+    g.addColorStop(0.0, 'rgba(255, 252, 220, 1.0)');
+    g.addColorStop(0.28, 'rgba(255, 175, 58, 0.92)');
+    g.addColorStop(0.62, 'rgba(230, 74, 18, 0.45)');
+    g.addColorStop(1.0, 'rgba(180, 30, 0, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  private async loadTemplate(assetRelPath: string): Promise<THREE.Group | null> {
+    const cached = this.templateCache.get(assetRelPath);
+    if (cached) return cached;
+    try {
+      const gltf = await this.loader.loadAsync(`/assets/arpg/${assetRelPath}`);
+      gltf.scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.receiveShadow = true;
+          if (obj.material instanceof THREE.MeshStandardMaterial) {
+            obj.material.side = THREE.FrontSide;
+            obj.material.roughness = Math.max(0.68, obj.material.roughness);
+            obj.material.metalness = Math.min(0.18, obj.material.metalness);
+          }
+        }
+      });
+      this.templateCache.set(assetRelPath, gltf.scene);
+      return gltf.scene;
+    } catch {
+      return null;
+    }
+  }
+
+  public async loadMap(map: CatacombMap): Promise<void> {
+    this.clear();
+    this.map = map;
+
+    // Deep gothic abyss pit floor far below the iron floor grates
+    const abyss = new THREE.Mesh(
+      new THREE.PlaneGeometry(110, 110),
+      new THREE.MeshBasicMaterial({ color: 0x07080d }),
+    );
+    abyss.rotation.x = -Math.PI / 2;
+    abyss.position.y = -1.25;
+    this.root.add(abyss);
+
+    // Preload all unique GLTF/GLB assets used in this dungeon in parallel
+    const uniqueAssets = new Set<string>();
+    for (const f of map.floors) uniqueAssets.add(f.asset);
+    for (const p of map.props) uniqueAssets.add(p.asset);
+    for (const d of map.destructibles) uniqueAssets.add(d.asset);
+    await Promise.all(Array.from(uniqueAssets).map((a) => this.loadTemplate(a)));
+
+    // 1. Place 100% Real 3D KayKit Floor Tiles (batched by InstancedMesh when single-mesh, else cloned!)
+    const floorGroups = new Map<string, typeof map.floors>();
+    for (const f of map.floors) {
+      let arr = floorGroups.get(f.asset);
+      if (!arr) {
+        arr = [];
+        floorGroups.set(f.asset, arr);
+      }
+      arr.push(f);
+    }
+
+    const dummy = new THREE.Object3D();
+    for (const [asset, list] of floorGroups.entries()) {
+      const tpl = this.templateCache.get(asset);
+      if (!tpl) continue;
+
+      // Extract meshes inside template for crisp GPU instancing
+      const childMeshes: THREE.Mesh[] = [];
+      tpl.updateMatrixWorld(true);
+      tpl.traverse((o) => {
+        if (o instanceof THREE.Mesh) childMeshes.push(o);
+      });
+
+      if (childMeshes.length === 1) {
+        const src = childMeshes[0];
+        const inst = new THREE.InstancedMesh(src.geometry, src.material, list.length);
+        inst.receiveShadow = true;
+        inst.castShadow = false;
+        const localMat = src.matrixWorld;
+        const m = new THREE.Matrix4();
+        for (let i = 0; i < list.length; i++) {
+          const f = list[i];
+          // Shift y=-0.05 so KayKit tile top (+0.05) sits at exact world y=0.00!
+          dummy.position.set(f.x, -0.05, f.z);
+          dummy.rotation.set(0, f.rotY, 0);
+          dummy.scale.setScalar(1.0);
+          dummy.updateMatrix();
+          m.multiplyMatrices(dummy.matrix, localMat);
+          inst.setMatrixAt(i, m);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        this.root.add(inst);
+      } else {
+        for (const f of list) {
+          const tile = tpl.clone(true);
+          tile.position.set(f.x, -0.05, f.z);
+          tile.rotation.y = f.rotY;
+          this.root.add(tile);
+        }
+      }
+    }
+
+    // 2. Place 3D Walls, Arches, Pillars, Torches, Banners, Furniture & Story Props
+    for (const p of map.props) {
+      const tpl = this.templateCache.get(p.asset);
+      if (!tpl) continue;
+      const obj = tpl.clone(true);
+      obj.position.set(p.x, p.y, p.z);
+      obj.rotation.y = p.rotY;
+      obj.scale.setScalar(p.scale);
+      if (p.castShadow) {
+        obj.traverse((o) => {
+          if (o instanceof THREE.Mesh) o.castShadow = true;
+        });
+      }
+      this.root.add(obj);
+    }
+
+    // 3. Place Interactive Destructible Objects (clickable with LMB!)
+    for (const d of map.destructibles) {
+      const tpl = this.templateCache.get(d.asset);
+      if (!tpl) continue;
+      const obj = tpl.clone(true);
+      obj.position.set(d.x, 0, d.z);
+      obj.rotation.y = d.rotY;
+      obj.scale.setScalar(d.scale);
+      obj.traverse((o) => {
+        if (o instanceof THREE.Mesh) {
+          o.castShadow = true;
+          o.userData.destructibleId = d.id;
+        }
+      });
+      this.root.add(obj);
+      this.destructibles.push({ ...d, mesh: obj, alive: true, hitFlash: 0 });
+    }
+
+    // 4. Spawn Live Flickering Fire Sprites on Wall Torches & Cauldrons!
+    for (const t of map.torches) {
+      if (!t.hasFlame) continue;
+      const mat = new THREE.SpriteMaterial({
+        map: this.flameTexture,
+        color: t.color,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const spr = new THREE.Sprite(mat);
+      const baseScale = t.color === 0xa05eff ? 1.35 : 0.95;
+      spr.position.set(t.x, t.y, t.z);
+      spr.scale.set(baseScale, baseScale * 1.35, 1);
+      this.root.add(spr);
+      this.torchFlames.push({
+        mesh: spr,
+        baseY: t.y,
+        phase: Math.random() * Math.PI * 2,
+        baseScale,
+      });
+    }
+  }
+
+  public update(dt: number, heroX: number, heroZ: number): void {
+    this.time += dt;
+    if (!this.map) return;
+
+    // 1. Assign the 5 pooled warm PointLights to the 5 nearest dungeon torches with organic flicker
+    const ranked = this.map.torches
+      .map((t, idx) => ({ t, idx, d2: (t.x - heroX) ** 2 + (t.z - heroZ) ** 2 }))
+      .sort((a, b) => a.d2 - b.d2);
+
+    for (let i = 0; i < this.torchLights.length; i++) {
+      const light = this.torchLights[i];
+      const item = ranked[i];
+      if (!item || item.d2 > 28 * 28) {
+        light.intensity = 0;
+        continue;
+      }
+      const flicker =
+        1.0 +
+        Math.sin(this.time * 9.3 + item.idx * 2.1) * 0.12 +
+        Math.cos(this.time * 16.7 + item.idx * 3.7) * 0.06;
+      light.position.set(item.t.x, item.t.y, item.t.z);
+      light.color.setHex(item.t.color);
+      light.intensity = item.t.intensity * flicker;
+    }
+
+    // 2. Animate flickering torch flame sprites
+    for (let i = 0; i < this.torchFlames.length; i++) {
+      const tf = this.torchFlames[i];
+      const wobble = Math.sin(this.time * 13.5 + tf.phase) * 0.14 + Math.cos(this.time * 21 + tf.phase) * 0.08;
+      tf.mesh.scale.set(tf.baseScale * (1 + wobble * 0.5), tf.baseScale * (1.35 + wobble), 1);
+      tf.mesh.position.y = tf.baseY + wobble * 0.08;
+    }
+
+    // 3. Destructible hit-squash spring
+    for (let i = 0; i < this.destructibles.length; i++) {
+      const d = this.destructibles[i];
+      if (!d.alive) continue;
+      if (d.hitFlash > 0) {
+        d.hitFlash = Math.max(0, d.hitFlash - dt);
+        const s = 1 + (d.hitFlash / 0.14) * 0.22;
+        d.mesh.scale.set(d.scale * s, d.scale * (2 - s), d.scale * s);
+      } else {
+        d.mesh.scale.setScalar(d.scale);
+      }
+    }
+
+    // 4. Slow rising ambient crypt dust motes
+    const attr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < attr.count; i++) {
+      let y = attr.getY(i) + dt * 0.24;
+      if (y > 5.0) y = 0.35;
+      attr.setY(i, y);
+    }
+    attr.needsUpdate = true;
+  }
+
+  public clear(): void {
+    while (this.root.children.length > 0) {
+      this.root.remove(this.root.children[0]);
+    }
+    this.destructibles = [];
+    this.torchFlames.length = 0;
+  }
+}

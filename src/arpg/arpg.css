@@ -1,11 +1,22 @@
+/* ==========================================================================
+   NOBODY — Grimdark Gothic Diablo / Queen's Domain / Warhammer-Inspired UI
+   - Forged obsidian iron, tarnished antique brass (#b8924c), crimson blood orb
+   - Zero glassmorphism web pills, zero raw emojis, crisp SVG skill iconography
+   - Unified PC (Steam-ready) + Mobile Portrait/Landscape responsive layout
+   ========================================================================== */
+
 :root {
-  --bg-dark: #10141d;
-  --panel-bg: rgba(16, 20, 30, 0.72);
-  --panel-border: rgba(232, 206, 152, 0.26);
-  --gold: #f5cc66;
-  --crimson: #e0323c;
-  --text-main: #f3efe6;
-  --text-muted: rgba(243, 239, 230, 0.68);
+  --font-display: 'Cinzel', 'Noto Serif KR', Georgia, serif;
+  --font-kr: 'Noto Serif KR', 'Pretendard', Georgia, serif;
+  --iron-dark: #0d0e12;
+  --iron-mid: #1a1b21;
+  --iron-edge: #3c3a3e;
+  --brass: #b8924c;
+  --brass-hi: #e2c27d;
+  --crimson: #b81f24;
+  --crimson-hi: #e3383e;
+  --bone: #e8dfd0;
+  --muted: #9b9387;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
@@ -15,6 +26,7 @@
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  user-select: none;
 }
 
 html,
@@ -25,80 +37,98 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-dark);
-  color: var(--text-main);
-  font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  user-select: none;
+  background: #08090d;
+  color: var(--bone);
+  font-family: var(--font-kr);
   touch-action: none;
-}
-
-#game-root {
-  position: relative;
 }
 
 .arpg-canvas,
 .arpg-fx-canvas {
-  position: absolute;
+  position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
 }
 
+.arpg-canvas {
+  z-index: 1;
+}
+
 .arpg-fx-canvas {
-  pointer-events: none;
   z-index: 2;
+  pointer-events: none;
 }
 
 .arpg-ui {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 5;
   pointer-events: none;
 }
 
-/* --- Loading --- */
-.arpg-loading {
-  position: absolute;
+.arpg-ui [hidden] {
+  display: none !important;
+}
+
+/* Subtle grimdark edge vignette so torches & steel pop like a dark diorama */
+.arpg-vignette {
+  position: fixed;
   inset: 0;
-  display: grid;
-  place-content: center;
-  gap: 10px;
-  text-align: center;
-  background: radial-gradient(circle at 50% 45%, #1d2436, #0d1018 75%);
+  z-index: 3;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 56%, rgba(4, 4, 8, 0.62) 100%);
+}
+
+/* Loading Screen */
+.arpg-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: radial-gradient(circle at center, #18171d, #08080b);
   pointer-events: auto;
 }
 
-.arpg-loading[hidden] {
-  display: none;
-}
-
 .loading-crest {
-  font-size: 44px;
-  color: var(--gold);
-  animation: pulseCrest 1.4s ease-in-out infinite;
+  width: 48px;
+  height: 48px;
+  border: 2px solid rgba(184, 146, 76, 0.3);
+  border-top-color: var(--brass-hi);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
 }
 
-@keyframes pulseCrest {
-  0%, 100% { opacity: 0.55; transform: scale(0.95); }
-  50% { opacity: 1; transform: scale(1.06); }
+.loading-text {
+  font-family: var(--font-display);
+  font-size: 13px;
+  letter-spacing: 0.22em;
+  color: var(--brass);
 }
 
-/* --- Ultra-Minimal Title Screen --- */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ==========================================================================
+   Title Screen — Minimalist Grimdark Diorama Entry (Queen's Domain feel)
+   ========================================================================== */
 .arpg-title {
-  position: absolute;
+  position: fixed;
   inset: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   align-items: center;
-  padding: calc(24px + var(--safe-t)) 16px calc(28px + var(--safe-b));
-  background: linear-gradient(180deg, rgba(11, 14, 22, 0.72) 0%, transparent 32%, transparent 56%, rgba(11, 14, 22, 0.86) 100%);
-  pointer-events: none;
-}
-
-.arpg-title[hidden] {
-  display: none;
+  padding: calc(44px + var(--safe-t)) 20px calc(44px + var(--safe-b));
+  background: linear-gradient(180deg, rgba(6, 6, 9, 0.72) 0%, rgba(6, 6, 9, 0.06) 36%, rgba(6, 6, 9, 0.14) 68%, rgba(6, 6, 9, 0.84) 100%);
 }
 
 .title-top {
@@ -106,25 +136,40 @@ body,
 }
 
 .title-kicker {
-  display: inline-block;
+  display: block;
+  font-family: var(--font-display);
   font-size: 11px;
-  letter-spacing: 0.24em;
-  color: var(--gold);
-  opacity: 0.9;
-  margin-bottom: 4px;
+  letter-spacing: 0.36em;
+  color: var(--brass);
+  text-transform: uppercase;
+  margin-bottom: 8px;
 }
 
 .title-logo {
   margin: 0;
-  font-size: clamp(34px, 6.2vw, 56px);
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  color: #fff6e0;
-  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.75), 0 0 24px rgba(245, 204, 102, 0.25);
+  font-family: var(--font-display);
+  font-size: clamp(44px, 7.5vw, 76px);
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: #efe6d5;
+  text-shadow: 0 6px 26px rgba(0, 0, 0, 0.92), 0 0 2px rgba(226, 194, 125, 0.45);
+}
+
+.title-divider {
+  width: 220px;
+  height: 1px;
+  margin: 12px auto 0;
+  background: linear-gradient(90deg, transparent, var(--brass), transparent);
+}
+
+.title-sub {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+  letter-spacing: 0.06em;
 }
 
 .title-bottom {
-  width: min(560px, 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -132,213 +177,219 @@ body,
   pointer-events: auto;
 }
 
-.class-picker {
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.class-card {
-  appearance: none;
-  border: 1.5px solid rgba(255, 255, 255, 0.14);
-  background: rgba(16, 20, 32, 0.76);
-  backdrop-filter: blur(8px);
-  color: var(--text-main);
-  border-radius: 14px;
-  padding: 12px 10px;
-  text-align: center;
-  cursor: pointer;
+.title-key-hint {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 18px;
+  font-size: 12px;
+  color: #b7afa1;
+  background: rgba(13, 14, 18, 0.84);
+  border: 1px solid rgba(184, 146, 76, 0.35);
+  padding: 8px 18px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.7);
 }
 
-.class-card strong {
-  font-size: 15px;
-  font-weight: 800;
-}
-
-.class-card span {
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.3;
-}
-
-.class-card[aria-pressed='true'] {
-  border-color: var(--cls-accent, var(--gold));
-  background: rgba(28, 34, 52, 0.92);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--cls-accent, var(--gold)) 38%, transparent);
-  transform: translateY(-2px);
+.title-key-hint b {
+  font-family: var(--font-display);
+  color: var(--brass-hi);
+  margin-right: 4px;
 }
 
 .play-cta {
-  appearance: none;
-  border: 1.5px solid rgba(255, 224, 140, 0.65);
-  background: linear-gradient(180deg, #d84336, #961d24);
-  color: #fff9eb;
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  padding: 13px 44px;
-  border-radius: 999px;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(150, 29, 36, 0.45);
-  transition: transform 0.14s ease, filter 0.14s ease;
+  min-width: 228px;
+  padding: 14px 36px;
+  font-family: var(--font-kr);
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+  color: #f7eedc;
+  background: linear-gradient(180deg, #8b1c1f 0%, #520d10 100%);
+  border: 1px solid var(--brass);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 224, 160, 0.32),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.7),
+    0 10px 30px rgba(0, 0, 0, 0.75);
+  transition: transform 0.14s ease, filter 0.14s ease, border-color 0.14s ease;
 }
 
 .play-cta:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.16);
+  border-color: var(--brass-hi);
 }
 
 .play-cta:active {
   transform: scale(0.97);
 }
 
-.ghost-btn {
-  appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-main);
-  font-size: 14px;
-  font-weight: 700;
-  padding: 11px 26px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-
-/* --- Minimalist In-Game HUD --- */
+/* ==========================================================================
+   In-Game HUD — Grimdark Iron & Brass (Top Target Plate + Minimap + Bottom Dock)
+   ========================================================================== */
 .arpg-hud {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  pointer-events: none;
 }
 
-.arpg-hud[hidden] {
-  display: none;
-}
-
+/* Top-Left Status Plate (Room Name, Gold, Defeated Parties) */
 .hud-tl {
-  position: absolute;
-  top: calc(12px + var(--safe-t));
-  left: calc(12px + var(--safe-l));
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  position: fixed;
+  top: calc(14px + var(--safe-t));
+  left: calc(16px + var(--safe-l));
+  background: linear-gradient(180deg, rgba(20, 21, 26, 0.92), rgba(10, 11, 14, 0.94));
+  border: 1px solid rgba(184, 146, 76, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.8), 0 6px 20px rgba(0, 0, 0, 0.65);
+  padding: 8px 14px;
+  min-width: 196px;
 }
 
-/* Classic Diablo Crimson HP Globe */
-.hp-globe {
-  position: relative;
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  border: 2px solid rgba(245, 204, 102, 0.55);
-  background: radial-gradient(circle at 35% 30%, #2d141b, #14080c);
-  overflow: hidden;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), inset 0 0 12px rgba(0, 0, 0, 0.65);
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.hp-liquid {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 100%;
-  background: linear-gradient(180deg, #ff5656 0%, #c91c28 55%, #750a14 100%);
-  transition: height 0.14s ease-out;
-}
-
-.hp-globe::after {
+.hud-tl::before,
+.hud-tl::after {
   content: '';
   position: absolute;
-  top: 7px;
-  left: 11px;
-  width: 14px;
-  height: 8px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.34);
-  transform: rotate(-28deg);
+  width: 6px;
+  height: 6px;
+  border-color: var(--brass-hi);
+  border-style: solid;
+}
+.hud-tl::before {
+  top: -1px;
+  left: -1px;
+  border-width: 2px 0 0 2px;
+}
+.hud-tl::after {
+  bottom: -1px;
+  right: -1px;
+  border-width: 0 2px 2px 0;
 }
 
-.hp-value {
-  position: relative;
-  z-index: 1;
-  font-size: 14px;
-  font-weight: 900;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+.room-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brass-hi);
+  letter-spacing: 0.04em;
 }
 
-.hud-meta {
+.status-row {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
-  backdrop-filter: blur(6px);
-  border-radius: 11px;
-  padding: 6px 10px;
-}
-
-.zone-label {
+  align-items: center;
+  gap: 14px;
+  margin-top: 4px;
   font-size: 12px;
-  font-weight: 800;
-  color: #f6e7c4;
-  white-space: nowrap;
+  color: #ccc3b4;
 }
 
-.meta-row {
-  display: flex;
-  gap: 10px;
-  font-size: 12px;
-  color: var(--text-muted);
+.status-row b {
+  color: var(--bone);
+  font-family: var(--font-display);
 }
 
-.meta-gold b {
-  color: var(--gold);
-}
-
-.meta-kills b {
-  color: #e6eefc;
-}
-
-.soul-bar {
-  width: 128px;
+.status-xp {
   height: 4px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.12);
+  margin-top: 6px;
+  background: #07080a;
+  border: 1px solid rgba(184, 146, 76, 0.25);
   overflow: hidden;
 }
 
-.soul-fill {
+.status-xp-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #62c4ff, #c97bff);
-  transition: width 0.2s ease-out;
+  background: linear-gradient(90deg, #7e5928, #e6be6c);
+  transition: width 0.2s ease;
 }
 
-/* Top-Right Minimap & Tiny Tool Icons */
-.hud-tr {
+/* Top-Center Diablo Target Plate (Enemy / Boss / Destructible Name + Blood HP Bar) */
+.target-plate {
+  position: fixed;
+  top: calc(14px + var(--safe-t));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, 60vw);
+  background: linear-gradient(180deg, rgba(22, 19, 22, 0.94), rgba(11, 10, 13, 0.96));
+  border: 1px solid rgba(184, 146, 76, 0.58);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.85), 0 8px 24px rgba(0, 0, 0, 0.72);
+  padding: 7px 14px 9px;
+  text-align: center;
+}
+
+.target-plate.is-boss {
+  width: min(440px, 76vw);
+  border-color: #d9a44a;
+}
+
+.target-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 5px;
+}
+
+.target-name {
+  font-size: 14px;
+  font-weight: 900;
+  color: #f3e7d2;
+  letter-spacing: 0.04em;
+}
+
+.target-role {
+  font-size: 11px;
+  color: var(--brass-hi);
+  letter-spacing: 0.06em;
+}
+
+.target-track {
+  position: relative;
+  height: 10px;
+  background: #09080b;
+  border: 1px solid rgba(184, 146, 76, 0.42);
+  overflow: hidden;
+}
+
+.target-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(180deg, #d83636 0%, #821216 100%);
+  transition: width 0.1s linear;
+}
+
+.target-plate.is-destruct .target-fill {
+  background: linear-gradient(180deg, #b88a46 0%, #6b491c 100%);
+}
+
+.target-hp-num {
   position: absolute;
-  top: calc(12px + var(--safe-t));
-  right: calc(12px + var(--safe-r));
+  inset: 0;
+  font-family: var(--font-display);
+  font-size: 9px;
+  line-height: 9px;
+  color: rgba(255, 245, 230, 0.92);
+  text-shadow: 0 1px 2px #000;
+}
+
+/* Top-Right Minimap & Forged Utility Buttons */
+.hud-tr {
+  position: fixed;
+  top: calc(14px + var(--safe-t));
+  right: calc(16px + var(--safe-r));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
 }
 
+.minimap-frame {
+  padding: 4px;
+  background: rgba(11, 12, 16, 0.92);
+  border: 1px solid rgba(184, 146, 76, 0.48);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.8), 0 6px 20px rgba(0, 0, 0, 0.65);
+}
+
 .minimap {
-  width: 78px;
-  height: 78px;
-  border-radius: 10px;
-  background: rgba(12, 16, 26, 0.72);
-  border: 1px solid var(--panel-border);
-  backdrop-filter: blur(4px);
+  display: block;
+  width: 96px;
+  height: 96px;
 }
 
 .icon-tools {
@@ -348,278 +399,461 @@ body,
 }
 
 .tool-btn {
-  appearance: none;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: var(--panel-bg);
-  color: var(--text-main);
-  font-size: 13px;
   cursor: pointer;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
+  background: linear-gradient(180deg, #1d1e24, #101116);
+  border: 1px solid rgba(184, 146, 76, 0.45);
+  color: var(--bone);
+  padding: 0;
 }
 
-/* Boss HP Bar (only shown during Boss fights) */
-.boss-bar {
-  position: absolute;
-  top: calc(14px + var(--safe-t));
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(320px, 52vw);
-  text-align: center;
+.tool-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: currentColor;
 }
 
-.boss-bar[hidden] {
-  display: none;
+.tool-btn:hover {
+  border-color: var(--brass-hi);
+  color: var(--brass-hi);
 }
 
-.boss-name {
-  font-size: 13px;
-  font-weight: 800;
-  color: #ffe7b8;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
-  margin-bottom: 4px;
-}
-
-.boss-track {
-  height: 10px;
-  border-radius: 99px;
-  background: rgba(12, 8, 14, 0.85);
-  border: 1px solid rgba(255, 198, 120, 0.48);
-  overflow: hidden;
-}
-
-.boss-fill {
-  height: 100%;
-  width: 100%;
-  background: linear-gradient(90deg, #c9202e, #ff6c38);
-  transition: width 0.12s ease-out;
-}
-
-/* Zone / Boss Entry Banner */
+/* Room Entry / Event Banner */
 .zone-banner {
-  position: absolute;
+  position: fixed;
   top: 22%;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
-  padding: 10px 24px;
-  border-radius: 14px;
-  background: linear-gradient(90deg, transparent, rgba(14, 17, 28, 0.86) 18%, rgba(14, 17, 28, 0.86) 82%, transparent);
-  border-top: 1px solid rgba(245, 204, 102, 0.35);
-  border-bottom: 1px solid rgba(245, 204, 102, 0.35);
-  white-space: nowrap;
-}
-
-.zone-banner[hidden] {
-  display: none;
+  padding: 10px 28px;
+  background: linear-gradient(90deg, transparent, rgba(12, 11, 15, 0.92) 18%, rgba(12, 11, 15, 0.92) 82%, transparent);
+  border-top: 1px solid rgba(184, 146, 76, 0.45);
+  border-bottom: 1px solid rgba(184, 146, 76, 0.45);
+  pointer-events: none;
 }
 
 .zone-banner strong {
   display: block;
-  font-size: clamp(18px, 3vw, 24px);
-  color: #fff2d2;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+  font-size: clamp(15px, 4.4vw, 19px);
+  letter-spacing: 0.1em;
+  color: #f3e6cf;
+  word-break: keep-all;
+  white-space: nowrap;
 }
 
 .zone-banner span {
+  display: block;
+  margin-top: 3px;
   font-size: 12px;
-  color: var(--gold);
+  color: var(--brass);
+  word-break: keep-all;
 }
 
-/* Contextual Diablo Loot Compare Pill (auto-hides when away from drops) */
+/* Contextual Diablo 2 Loot Compare Strip */
 .loot-pill {
-  position: absolute;
-  bottom: calc(86px + var(--safe-b));
+  position: fixed;
   left: 50%;
+  bottom: calc(114px + var(--safe-b));
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  border-radius: 14px;
-  background: rgba(14, 18, 28, 0.92);
-  border: 1.5px solid var(--rar-col, var(--gold));
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+  gap: 14px;
+  padding: 8px 14px;
+  background: linear-gradient(180deg, rgba(18, 17, 22, 0.96), rgba(9, 9, 12, 0.98));
+  border: 1px solid var(--rar-col, var(--brass));
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.85), 0 8px 26px rgba(0, 0, 0, 0.78);
   pointer-events: auto;
-  max-width: calc(100vw - 24px);
-}
-
-.loot-pill[hidden] {
-  display: none;
 }
 
 .loot-info {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12px;
 }
 
 .loot-rar {
   font-size: 10px;
-  font-weight: 800;
-  color: var(--rar-col, var(--gold));
+  font-weight: 700;
+  color: var(--rar-col, var(--brass));
+  letter-spacing: 0.1em;
 }
 
 .loot-info strong {
-  font-size: 13px;
-  color: #fff;
+  font-size: 14px;
+  color: var(--rar-col, #fff);
 }
 
+.loot-info span {
+  font-size: 11px;
+  color: #bfb7aa;
+}
+
+.loot-info em {
+  font-style: normal;
+  font-weight: 800;
+  margin-left: 4px;
+}
 .loot-info em.up {
-  color: #6dff8a;
-  font-style: normal;
-  font-weight: 800;
+  color: #6fe38a;
 }
-
 .loot-info em.dn {
-  color: #ff6e75;
-  font-style: normal;
-  font-weight: 800;
+  color: #f06565;
 }
 
 .loot-equip-btn {
-  appearance: none;
-  border: 1px solid var(--rar-col, var(--gold));
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 800;
-  padding: 8px 14px;
-  border-radius: 10px;
   cursor: pointer;
-  white-space: nowrap;
+  padding: 8px 14px;
+  font-family: var(--font-kr);
+  font-size: 12px;
+  font-weight: 800;
+  color: #f6ecdb;
+  background: linear-gradient(180deg, #6c5024, #3d2b11);
+  border: 1px solid var(--brass-hi);
 }
 
-.loot-equip-btn kbd {
-  font-size: 10px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.45);
-  margin-left: 4px;
-}
-
-/* Bottom Minimal Action Bar */
+/* ==========================================================================
+   Bottom Forged Gothic Action Bar (Blood Orb + LMB/Q/W/E/R + D/F + Weapon)
+   ========================================================================== */
 .hud-bottom {
-  position: absolute;
-  left: calc(14px + var(--safe-l));
-  right: calc(14px + var(--safe-r));
-  bottom: calc(14px + var(--safe-b));
+  position: fixed;
+  left: 50%;
+  bottom: calc(12px + var(--safe-b));
+  transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.weapon-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: var(--panel-bg);
-  border: 1px solid color-mix(in srgb, var(--rar-col, #ddd) 55%, transparent);
-  backdrop-filter: blur(6px);
-  font-size: 12px;
-}
-
-.wp-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--rar-col, #eee);
-  box-shadow: 0 0 8px var(--rar-col, #eee);
-}
-
-.weapon-badge strong {
-  color: #fff;
-  font-weight: 700;
-}
-
-.weapon-badge em {
-  color: var(--gold);
-  font-style: normal;
-  font-weight: 800;
-}
-
-.action-dock {
-  display: flex;
-  gap: 10px;
+  gap: 12px;
   pointer-events: auto;
 }
 
-.act-btn {
+/* Real CC0 Health Orb Framed with DarkOrbBorder.png! */
+.hp-orb-wrap {
   position: relative;
-  appearance: none;
-  width: 58px;
-  height: 58px;
+  width: 82px;
+  height: 82px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.85));
+}
+
+.hp-orb-glass {
+  position: absolute;
+  inset: 7px;
   border-radius: 50%;
-  border: 2px solid rgba(245, 204, 102, 0.45);
-  background: radial-gradient(circle at 35% 30%, rgba(42, 48, 72, 0.92), rgba(16, 20, 32, 0.92));
-  color: #fff;
+  overflow: hidden;
+  background: radial-gradient(circle at 35% 30%, #2b090d, #0d0305);
+  box-shadow: inset 0 6px 14px rgba(0, 0, 0, 0.85);
+}
+
+.hp-liquid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  background: linear-gradient(180deg, #e0353a 0%, #9b141a 52%, #4f060a 100%);
+  box-shadow: inset 0 4px 10px rgba(255, 165, 145, 0.45);
+  transition: height 0.14s ease-out;
+}
+
+.hp-orb-shine {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  width: 24px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(255, 240, 235, 0.24);
+  transform: rotate(-28deg);
+  pointer-events: none;
+}
+
+.hp-orb-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.hp-orb-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  color: #fff3e4;
+  text-shadow: 0 2px 4px #000, 0 0 6px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+.hp-orb-text small {
+  font-size: 9px;
+  color: #d6b6b8;
+  letter-spacing: 0.06em;
+}
+
+/* Forged Iron Center Skill Dock */
+.skill-dock {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, rgba(22, 22, 27, 0.95), rgba(10, 11, 14, 0.98));
+  border: 1px solid rgba(184, 146, 76, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 226, 170, 0.16),
+    inset 0 0 0 2px rgba(0, 0, 0, 0.78),
+    0 10px 28px rgba(0, 0, 0, 0.82);
+}
+
+.dock-sep {
+  width: 1px;
+  height: 44px;
+  margin: 0 3px;
+  background: linear-gradient(180deg, transparent, rgba(184, 146, 76, 0.55), transparent);
+}
+
+.skill-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Skill Rank-Up '+' Button (appears only when unspent skill points > 0) */
+.rank-up-btn {
   cursor: pointer;
+  position: absolute;
+  top: -24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 18px;
+  color: #1a1104;
+  background: linear-gradient(180deg, #f7d983, #c49234);
+  border: 1px solid #fff0be;
+  box-shadow: 0 0 10px rgba(242, 199, 68, 0.7);
+  animation: pulseGold 1.3s ease-in-out infinite;
+}
+
+@keyframes pulseGold {
+  0%,
+  100% {
+    transform: translateX(-50%) scale(1);
+  }
+  50% {
+    transform: translateX(-50%) scale(1.1);
+  }
+}
+
+.skill-slot {
+  position: relative;
+  cursor: pointer;
+  width: 54px;
+  height: 54px;
+  padding: 0;
   display: grid;
   place-items: center;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
-  transition: transform 0.1s ease, filter 0.14s ease;
+  background: radial-gradient(circle at 50% 35%, #242129, #0e0e13);
+  border: 1px solid rgba(184, 146, 76, 0.45);
+  color: var(--slot-col, #e8dfd0);
+  overflow: hidden;
+  transition: transform 0.08s ease, border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.act-btn:active {
-  transform: scale(0.92);
-}
-
-.act-btn.on-cd {
-  filter: grayscale(0.75) brightness(0.65);
-}
-
-.ult-btn.ready {
-  border-color: #ff9a38;
-  box-shadow: 0 0 18px rgba(255, 132, 46, 0.58), 0 6px 18px rgba(0, 0, 0, 0.55);
-}
-
-.act-icon {
-  font-size: 22px;
-}
-
-.act-key {
+/* Overlay real CC0 forged 52x52 slot border texture */
+.skill-slot::after {
+  content: '';
   position: absolute;
-  bottom: -6px;
-  padding: 1px 5px;
-  border-radius: 5px;
-  background: rgba(12, 16, 24, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  font-size: 9px;
-  font-weight: 800;
-  color: var(--gold);
+  inset: 0;
+  background: url('/assets/arpg/ui/slot-border.png') center/100% 100% no-repeat;
+  opacity: 0.78;
+  pointer-events: none;
 }
 
-.act-cd {
+.skill-slot:hover {
+  border-color: var(--brass-hi);
+}
+
+.skill-slot:active {
+  transform: scale(0.94);
+}
+
+.skill-slot.active-ch {
+  border-color: var(--slot-col, #e6a83a);
+  box-shadow: 0 0 16px var(--slot-col, rgba(230, 168, 58, 0.75)), inset 0 0 14px rgba(255, 180, 90, 0.35);
+}
+
+.skill-slot.on-cd {
+  filter: saturate(0.25) brightness(0.62);
+}
+
+.skill-slot svg {
+  width: 28px;
+  height: 28px;
+  fill: currentColor;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.85));
+}
+
+.slot-cd-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 5, 8, 0.72);
+  transform-origin: bottom;
+  transform: scaleY(0);
+  pointer-events: none;
+}
+
+.slot-cd-text {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
+  font-family: var(--font-display);
   font-size: 16px;
-  font-weight: 900;
-  text-shadow: 0 2px 6px #000;
+  font-weight: 800;
+  color: #fff2dc;
+  text-shadow: 0 2px 5px #000;
+  pointer-events: none;
 }
 
-/* Floating Touch Joystick (hidden unless active touch drag!) */
+.slot-key {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--brass-hi);
+  text-shadow: 0 1px 2px #000;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.slot-subkey {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  font-family: var(--font-display);
+  font-size: 8px;
+  font-weight: 700;
+  color: #c2b6a4;
+  text-shadow: 0 1px 2px #000;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.slot-pips {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.slot-pip {
+  width: 5px;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.slot-pip.filled {
+  background: var(--brass-hi);
+  box-shadow: 0 0 4px rgba(226, 194, 125, 0.7);
+}
+
+/* Compact Weapon Plaque beside Action Bar */
+.weapon-plaque {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 7px 12px;
+  min-width: 146px;
+  height: 70px;
+  background: linear-gradient(180deg, rgba(20, 20, 25, 0.94), rgba(10, 10, 14, 0.96));
+  border: 1px solid rgba(184, 146, 76, 0.45);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.8), 0 8px 22px rgba(0, 0, 0, 0.75);
+}
+
+.weapon-plaque-tag {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--rar-col, #d8d2c6);
+}
+
+.weapon-plaque-name {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--rar-col, #efe6d5);
+  white-space: nowrap;
+}
+
+.weapon-plaque-stat {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #aba396;
+}
+
+.weapon-plaque-stat b {
+  color: var(--brass-hi);
+  font-family: var(--font-display);
+}
+
+/* Colossus Buff Indicator Pill (appears cleanly only while R is active!) */
+.colossus-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + var(--safe-b));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  background: rgba(14, 18, 28, 0.92);
+  border: 1px solid #63d8ff;
+  box-shadow: 0 0 18px rgba(99, 216, 255, 0.45);
+  font-size: 12px;
+  font-weight: 800;
+  color: #b8f1ff;
+}
+
+.colossus-track {
+  width: 120px;
+  height: 5px;
+  background: #060910;
+}
+
+.colossus-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #44b5ff, #ffe08a);
+}
+
+/* Floating Touch Joystick (Mobile Only) */
 .joy-base {
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 96px;
-  height: 96px;
-  margin-left: -48px;
-  margin-top: -48px;
+  width: 112px;
+  height: 112px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(184, 146, 76, 0.48);
+  background: radial-gradient(circle, rgba(20, 18, 24, 0.45), rgba(8, 8, 12, 0.2));
   opacity: 0;
   pointer-events: none;
+  transform: translate(-50%, -50%);
   transition: opacity 0.12s ease;
 }
 
@@ -631,189 +865,157 @@ body,
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 40px;
-  height: 40px;
-  margin-left: -20px;
-  margin-top: -20px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  background: rgba(245, 204, 102, 0.72);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  background: radial-gradient(circle at 35% 35%, #d6b26a, #5c431b);
+  border: 1px solid #f2da9c;
+  transform: translate(-50%, -50%);
 }
 
-/* --- Modals (Upgrade / Pause / End) --- */
+/* End / Victory Modal */
 .arpg-modal {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  background: rgba(8, 10, 16, 0.72);
-  backdrop-filter: blur(6px);
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  pointer-events: auto;
-}
-
-.arpg-modal[hidden] {
-  display: none;
-}
-
-.modal-box {
-  width: min(560px, 100%);
-  background: rgba(18, 22, 34, 0.95);
-  border: 1.5px solid rgba(245, 204, 102, 0.42);
-  border-radius: 18px;
-  padding: 22px 18px;
-  text-align: center;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
-}
-
-.modal-kicker {
-  font-size: 11px;
-  letter-spacing: 0.2em;
-  color: var(--gold);
-}
-
-.modal-box h2 {
-  margin: 6px 0 16px;
-  font-size: 22px;
-  color: #fff6e0;
-}
-
-.upg-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.upg-card {
-  appearance: none;
-  border: 1.5px solid rgba(255, 255, 255, 0.14);
-  background: rgba(28, 34, 52, 0.88);
-  color: var(--text-main);
-  border-radius: 14px;
-  padding: 12px 10px;
-  text-align: left;
-  cursor: pointer;
+  z-index: 25;
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transition: transform 0.14s ease, border-color 0.14s ease;
-}
-
-.upg-card:hover {
-  border-color: var(--upg-accent, var(--gold));
-  transform: translateY(-2px);
-}
-
-.upg-head {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
-}
-
-.upg-tag {
-  font-size: 10px;
-  font-weight: 800;
-  color: var(--upg-accent, var(--gold));
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.upg-key {
-  font-size: 10px;
-  color: var(--text-muted);
-}
-
-.upg-card strong {
-  font-size: 14px;
-}
-
-.upg-card p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.38;
-  color: var(--text-muted);
-  flex: 1;
-}
-
-.upg-stars {
-  font-size: 12px;
-  color: var(--gold);
-  letter-spacing: 2px;
-}
-
-.end-stats {
-  margin: 0 0 18px;
-  font-size: 14px;
-  color: var(--text-muted);
-}
-
-.end-stats b {
-  color: #fff;
-}
-
-.modal-actions {
-  display: flex;
   justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  background: rgba(5, 5, 9, 0.8);
+  pointer-events: auto;
+  padding: 20px;
 }
 
-/* --- Responsive: Mobile Portrait / Touch Devices --- */
-@media (pointer: coarse), (max-width: 680px) {
-  .act-key,
-  .upg-key,
-  .loot-equip-btn kbd {
+.modal-card {
+  width: min(400px, 92vw);
+  padding: 28px 24px;
+  text-align: center;
+  background: linear-gradient(180deg, #1b1a20, #0d0d11);
+  border: 1px solid var(--brass);
+  box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.85), 0 18px 50px rgba(0, 0, 0, 0.85);
+}
+
+.modal-card h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-display);
+  font-size: 26px;
+  letter-spacing: 0.14em;
+  color: var(--brass-hi);
+}
+
+.modal-card p {
+  margin: 0 0 20px;
+  font-size: 13px;
+  color: #bfb7a8;
+  line-height: 1.6;
+}
+
+/* ==========================================================================
+   Responsive Mobile Adaptation (Touch App-Ready)
+   ========================================================================== */
+@media (pointer: coarse), (max-width: 820px) {
+  .slot-key,
+  .slot-subkey,
+  .title-key-hint {
     display: none;
   }
 
-  .class-picker {
-    gap: 8px;
-  }
-
-  .class-card {
-    padding: 10px 6px;
-  }
-
-  .class-card strong {
-    font-size: 14px;
-  }
-
-  .class-card span {
-    font-size: 10px;
-  }
-
-  .hp-globe {
-    width: 50px;
-    height: 50px;
-  }
-
-  .zone-label {
-    font-size: 11px;
-  }
-
-  .soul-bar {
-    width: 96px;
+  .hud-tl {
+    min-width: 148px;
+    padding: 6px 10px;
   }
 
   .minimap {
-    width: 64px;
-    height: 64px;
+    width: 72px;
+    height: 72px;
   }
 
-  .boss-bar {
-    top: calc(78px + var(--safe-t));
+  .target-plate {
+    top: calc(74px + var(--safe-t));
     width: min(300px, 84vw);
+    padding: 5px 10px 7px;
   }
 
-  .upg-grid {
-    grid-template-columns: 1fr;
+  .hud-bottom {
+    left: 0;
+    right: 0;
+    transform: none;
+    justify-content: space-between;
+    padding: 0 calc(10px + var(--safe-r)) 0 calc(10px + var(--safe-l));
+    gap: 8px;
   }
 
-  .weapon-badge strong {
-    max-width: 112px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .hp-orb-wrap {
+    width: 66px;
+    height: 66px;
+  }
+
+  .hp-orb-text {
+    font-size: 13px;
+  }
+
+  .weapon-plaque {
+    display: none;
+  }
+
+  .skill-dock {
+    padding: 6px 8px;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  .skill-slot {
+    width: 44px;
+    height: 44px;
+  }
+
+  .skill-slot svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .dock-sep {
+    height: 30px;
+    margin: 0 1px;
+  }
+}
+
+@media (max-width: 520px) {
+  .hud-bottom {
+    justify-content: center;
+    padding: 0 6px;
+    gap: 6px;
+  }
+
+  .hp-orb-wrap {
+    width: 54px;
+    height: 54px;
+  }
+
+  .hp-orb-text {
+    font-size: 11px;
+  }
+
+  .hp-orb-text small {
+    font-size: 7px;
+  }
+
+  .skill-dock {
+    padding: 5px 5px;
+    gap: 3px;
+  }
+
+  .skill-slot {
+    width: 37px;
+    height: 37px;
+  }
+
+  .skill-slot svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .dock-sep {
+    display: none;
   }
 }

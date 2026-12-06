@@ -1,36 +1,30 @@
 import * as THREE from 'three';
 
-/**
- * Tile indices inside our packed 4x4 Kenney CC0 VFX atlas (/assets/arpg/vfx-atlas.png):
- *  0: slash_01    1: star_08     2: spark_06    3: scorch_01
- *  4: circle_05   5: trace_05    6: trace_01    7: spark_05
- *  8: magic_05    9: magic_03   10: twirl_02   11: smoke_07
- * 12: smoke_04   13: flame_02   14: light_02   15: circle_01
- */
 export const VFX_TILE = {
-  SLASH: 0,
-  STAR: 1,
-  LIGHTNING: 2,
-  SCORCH: 3,
-  GLOW: 4,
-  COMET: 5,
-  BEAM: 6,
-  BOLT: 7,
-  MAGIC_STAR: 8,
-  RUNE: 9,
-  TWIRL: 10,
-  SMOKE: 11,
-  DUST: 12,
-  FLAME: 13,
-  HALO: 14,
-  RING: 15,
+  SLASH_01: 0,
+  SLASH_02: 1,
+  SLASH_03: 2,
+  SLASH_04: 3,
+  SPARK_01: 4,
+  SPARK_04: 5,
+  SPARK_06: 6,
+  STAR_06: 7,
+  CIRCLE_02: 8,
+  CIRCLE_05: 9,
+  TWIRL_01: 10,
+  SCORCH_01: 11,
+  FIRE_01: 12,
+  FLAME_02: 13,
+  SMOKE_01: 14,
+  DUST: 15,
 } as const;
 
-interface SpriteEffect {
+interface SpriteParticle {
   mesh: THREE.Mesh;
-  mat: THREE.ShaderMaterial;
-  age: number;
+  mat: THREE.MeshBasicMaterial;
+  active: boolean;
   life: number;
+  maxLife: number;
   vx: number;
   vy: number;
   vz: number;
@@ -38,10 +32,11 @@ interface SpriteEffect {
   endScale: number;
   spin: number;
   flat: boolean;
-  active: boolean;
+  rotY: number;
 }
 
-interface DebrisChunk {
+interface DebrisPiece {
+  active: boolean;
   x: number;
   y: number;
   z: number;
@@ -50,233 +45,259 @@ interface DebrisChunk {
   vz: number;
   rx: number;
   ry: number;
-  rz: number;
   vrx: number;
   vry: number;
-  scaleX: number;
-  scaleY: number;
-  scaleZ: number;
-  age: number;
   life: number;
+  scale: number;
   color: THREE.Color;
-  active: boolean;
 }
 
-interface TelegraphSlot {
+interface RibbonEffect {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+}
+
+interface TelegraphHandle {
   group: THREE.Group;
-  fill: THREE.Mesh;
-  ring: THREE.Mesh;
-  age: number;
-  duration: number;
-  radius: number;
-  active: boolean;
+  fillMesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  kind: 'circle' | 'cone' | 'line';
 }
 
 export interface LootBeamHandle {
   group: THREE.Group;
-  x: number;
-  z: number;
   dispose(): void;
 }
 
 /**
- * High-impact, Zero-GC WebGL VFX system combining:
- * - Packed 4x4 CC0 Kenney Particle Atlas sprites (slashes, starbursts, runes, flames, dust, rings)
- * - 3D Ballistic debris & tumbling gold coins (1 InstancedMesh)
- * - 3D Chain Lightning ribbon quads (visible thickness on mobile!)
- * - Diablo 2 vertical rarity loot beams
- * - Pooled blob shadows (1 InstancedMesh for all enemies!)
+ * High-impact ARPG VFX Engine:
+ * - True 3D Swept Sword Ribbon Mesh tracking weapon world-space [hilt, tip] every frame!
+ * - Directional impact sparks, ground cracks, shockwave rings, W pull vortex, R Colossus lightning.
+ * - Tactical Diablo ground telegraphs (Circle AoE, Cone Slam, Sniper Aim Line, Cleric Heal Beam).
+ * - Zero-GC pooled sprite particles, instanced ballistic debris/gold, and instanced blob shadows.
  */
 export class ArpgVfx {
   private readonly scene: THREE.Scene;
-  private readonly atlasTex: THREE.Texture;
-  private readonly quadGeo = new THREE.PlaneGeometry(1, 1);
-
-  private readonly sprites: SpriteEffect[] = [];
-  private spriteCursor = 0;
-
-  // Ballistic debris (wood, pottery, bones, gold coins) — 1 single InstancedMesh!
-  private readonly debrisMax = 120;
+  private readonly atlas: THREE.Texture;
+  private readonly sprites: SpriteParticle[] = [];
+  private readonly debris: DebrisPiece[] = [];
   private readonly debrisMesh: THREE.InstancedMesh;
-  private readonly debris: DebrisChunk[] = [];
-  private debrisCursor = 0;
-
-  // Pooled soft dark blob shadows under units — 1 single InstancedMesh!
-  private readonly shadowMax = 72;
   private readonly shadowMesh: THREE.InstancedMesh;
-
-  // Ground telegraphs for Boss slams/charges
-  private readonly telegraphs: TelegraphSlot[] = [];
-
-  // Chain lightning ribbons
-  private readonly bolts: Array<{ mesh: THREE.Mesh; age: number; life: number }> = [];
-
+  private readonly ribbons: RibbonEffect[] = [];
+  private readonly telegraphs: TelegraphHandle[] = [];
   private readonly dummy = new THREE.Object3D();
-  private readonly tmpColor = new THREE.Color();
+
+  // Dynamic 3D Swept Blade Ribbon (tracks real sword socket!)
+  private readonly trailSegments = 12;
+  private readonly trailBaseHist: THREE.Vector3[] = [];
+  private readonly trailTipHist: THREE.Vector3[] = [];
+  private readonly trailGeo: THREE.BufferGeometry;
+  private readonly trailMat: THREE.MeshBasicMaterial;
+  private readonly trailMesh: THREE.Mesh;
+  private trailCount = 0;
+  private trailFade = 0;
+
+  // Dynamic brief impact flash PointLight for juicy melee crits & slams!
+  private readonly impactLight: THREE.PointLight;
+  private impactLightTimer = 0;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     const loader = new THREE.TextureLoader();
-    this.atlasTex = loader.load('/assets/arpg/vfx-atlas.png');
-    this.atlasTex.colorSpace = THREE.SRGBColorSpace;
-    this.atlasTex.minFilter = THREE.LinearMipmapLinearFilter;
-    this.atlasTex.magFilter = THREE.LinearFilter;
+    this.atlas = loader.load('/assets/arpg/vfx-atlas.png');
+    this.atlas.colorSpace = THREE.SRGBColorSpace;
+    this.atlas.minFilter = THREE.LinearFilter;
+    this.atlas.magFilter = THREE.LinearFilter;
 
-    // 1. Pre-allocate 72 atlas sprite slots
-    for (let i = 0; i < 72; i++) {
-      const mat = this.createAtlasMaterial(0xffffff, 0, true);
-      const mesh = new THREE.Mesh(this.quadGeo, mat);
+    // 1. Pooled 4x4 VFX Atlas Sprites (88 slots)
+    const quadGeo = new THREE.PlaneGeometry(1, 1);
+    for (let i = 0; i < 88; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.atlas.clone(),
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      mat.map!.repeat.set(0.25, 0.25);
+      const mesh = new THREE.Mesh(quadGeo, mat);
       mesh.visible = false;
       mesh.renderOrder = 10;
-      mesh.frustumCulled = false;
       scene.add(mesh);
       this.sprites.push({
         mesh,
         mat,
-        age: 0,
-        life: 0.3,
+        active: false,
+        life: 0,
+        maxLife: 1,
         vx: 0,
         vy: 0,
         vz: 0,
         startScale: 1,
-        endScale: 1.5,
+        endScale: 1,
         spin: 0,
         flat: false,
-        active: false,
+        rotY: 0,
       });
     }
 
-    // 2. Pre-allocate 120 ballistic debris chunks (1 draw call!)
-    const chunkGeo = new THREE.DodecahedronGeometry(0.18, 0);
-    const chunkMat = new THREE.MeshStandardMaterial({
+    // 2. Pooled Ballistic Debris, Sparks & Gold Coins (140 slots)
+    const debrisGeo = new THREE.BoxGeometry(0.16, 0.1, 0.18);
+    const debrisMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.52,
-      metalness: 0.25,
+      roughness: 0.42,
+      metalness: 0.35,
     });
-    this.debrisMesh = new THREE.InstancedMesh(chunkGeo, chunkMat, this.debrisMax);
+    this.debrisMesh = new THREE.InstancedMesh(debrisGeo, debrisMat, 140);
     this.debrisMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.debrisMesh.frustumCulled = false;
-    this.debrisMesh.count = 0;
     scene.add(this.debrisMesh);
-    for (let i = 0; i < this.debrisMax; i++) {
+
+    for (let i = 0; i < 140; i++) {
       this.debris.push({
-        x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0,
-        rx: 0, ry: 0, rz: 0, vrx: 0, vry: 0,
-        scaleX: 1, scaleY: 1, scaleZ: 1,
-        age: 0, life: 0.8, color: new THREE.Color(0xffffff), active: false,
+        active: false,
+        x: 0,
+        y: -10,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        vrx: 0,
+        vry: 0,
+        life: 0,
+        scale: 0,
+        color: new THREE.Color(0xffffff),
       });
+      this.dummy.position.set(0, -20, 0);
+      this.dummy.scale.setScalar(0.001);
+      this.dummy.updateMatrix();
+      this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
+      this.debrisMesh.setColorAt(i, new THREE.Color(0xffffff));
     }
 
-    // 3. Pre-allocate 72 soft dark blob shadows (1 draw call!)
+    // 3. Instanced Blob Shadows (48 slots)
+    const shadowTex = this.createBlobShadowTexture();
     const shadowGeo = new THREE.PlaneGeometry(1, 1);
     shadowGeo.rotateX(-Math.PI / 2);
-    const shadowMat = new THREE.ShaderMaterial({
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
       transparent: true,
+      opacity: 0.56,
       depthWrite: false,
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: `
-        varying vec2 vUv;
-        void main() {
-          float r = length(vUv * 2.0 - 1.0);
-          float a = (1.0 - smoothstep(0.15, 1.0, r)) * 0.44;
-          gl_FragColor = vec4(0.03, 0.04, 0.08, a);
-        }`,
     });
-    this.shadowMesh = new THREE.InstancedMesh(shadowGeo, shadowMat, this.shadowMax);
+    this.shadowMesh = new THREE.InstancedMesh(shadowGeo, shadowMat, 48);
     this.shadowMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.shadowMesh.renderOrder = 1;
     this.shadowMesh.frustumCulled = false;
-    this.shadowMesh.count = 0;
     scene.add(this.shadowMesh);
 
-    // 4. Pre-allocate 8 crisp boss ground telegraphs (high-contrast crimson + underlay!)
-    for (let i = 0; i < 8; i++) {
-      const group = new THREE.Group();
-      const base = new THREE.Mesh(
-        new THREE.CircleGeometry(1, 32),
-        new THREE.MeshBasicMaterial({
-          color: 0x1e050f,
-          transparent: true,
-          opacity: 0.48,
-          depthWrite: false,
-        }),
-      );
-      base.rotation.x = -Math.PI / 2;
-      base.position.y = 0.06;
-      base.renderOrder = 6;
-
-      const fill = new THREE.Mesh(
-        new THREE.CircleGeometry(1, 32),
-        new THREE.MeshBasicMaterial({
-          color: 0xff2644,
-          transparent: true,
-          opacity: 0.45,
-          depthWrite: false,
-        }),
-      );
-      fill.rotation.x = -Math.PI / 2;
-      fill.position.y = 0.07;
-      fill.renderOrder = 7;
-
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.92, 1.0, 32),
-        new THREE.MeshBasicMaterial({
-          color: 0xffd28a,
-          transparent: true,
-          opacity: 0.92,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.08;
-      ring.renderOrder = 8;
-
-      group.add(base, fill, ring);
-      group.visible = false;
-      scene.add(group);
-      this.telegraphs.push({ group, fill, ring, age: 0, duration: 1, radius: 2, active: false });
+    // 4. True 3D Swept Sword Blade Ribbon!
+    for (let i = 0; i < this.trailSegments; i++) {
+      this.trailBaseHist.push(new THREE.Vector3());
+      this.trailTipHist.push(new THREE.Vector3());
     }
+    this.trailGeo = new THREE.BufferGeometry();
+    const vertCount = this.trailSegments * 2;
+    const positions = new Float32Array(vertCount * 3);
+    const colors = new Float32Array(vertCount * 3);
+    const indices: number[] = [];
+    for (let i = 0; i < this.trailSegments - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+    this.trailGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.trailGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.trailGeo.setIndex(indices);
+    this.trailMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.trailMesh = new THREE.Mesh(this.trailGeo, this.trailMat);
+    this.trailMesh.frustumCulled = false;
+    this.trailMesh.visible = false;
+    this.trailMesh.renderOrder = 12;
+    scene.add(this.trailMesh);
+
+    // 5. Dynamic Impact PointLight Flash
+    this.impactLight = new THREE.PointLight(0xffb85c, 0, 9, 1.5);
+    scene.add(this.impactLight);
   }
 
-  private createAtlasMaterial(colorHex: number, tileIndex: number, additive: boolean): THREE.ShaderMaterial {
-    return new THREE.ShaderMaterial({
-      uniforms: {
-        uMap: { value: this.atlasTex },
-        uColor: { value: new THREE.Color(colorHex) },
-        uTile: { value: new THREE.Vector2(tileIndex % 4, 3 - Math.floor(tileIndex / 4)) },
-        uAlpha: { value: 1.0 },
-      },
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: `
-        uniform sampler2D uMap;
-        uniform vec3 uColor;
-        uniform vec2 uTile;
-        uniform float uAlpha;
-        varying vec2 vUv;
-        void main() {
-          vec2 uv = (uTile + vUv) * 0.25;
-          float mask = texture2D(uMap, uv).a;
-          float a = mask * uAlpha;
-          if (a < 0.01) discard;
-          gl_FragColor = vec4(uColor * (1.15 + mask * 0.45), a);
-          #include <colorspace_fragment>
-        }`,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-    });
+  private createBlobShadowTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    g.addColorStop(0, 'rgba(0,0,0,0.92)');
+    g.addColorStop(0.65, 'rgba(0,0,0,0.45)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  }
+
+  /** Push a new world-space sword [hilt, tip] sample into the live 3D swept blade ribbon */
+  public pushBladeTrail(base: THREE.Vector3, tip: THREE.Vector3, colorHex: number): void {
+    for (let i = this.trailSegments - 1; i > 0; i--) {
+      this.trailBaseHist[i].copy(this.trailBaseHist[i - 1]);
+      this.trailTipHist[i].copy(this.trailTipHist[i - 1]);
+    }
+    this.trailBaseHist[0].copy(base);
+    this.trailTipHist[0].copy(tip);
+    this.trailCount = Math.min(this.trailSegments, this.trailCount + 1);
+    this.trailFade = 1.0;
+
+    if (this.trailCount < 2) return;
+    this.rebuildBladeTrailMesh(colorHex);
+  }
+
+  public clearBladeTrail(): void {
+    this.trailCount = 0;
+    this.trailFade = 0;
+    this.trailMesh.visible = false;
+  }
+
+  private rebuildBladeTrailMesh(colorHex: number): void {
+    const pos = this.trailGeo.getAttribute('position') as THREE.BufferAttribute;
+    const col = this.trailGeo.getAttribute('color') as THREE.BufferAttribute;
+    const edgeColor = new THREE.Color(colorHex);
+    const coreColor = new THREE.Color(0xfff5e0);
+
+    for (let i = 0; i < this.trailSegments; i++) {
+      const idx = Math.min(i, this.trailCount - 1);
+      const b = this.trailBaseHist[idx];
+      const t = this.trailTipHist[idx];
+      const fade = Math.max(0, 1 - i / Math.max(2, this.trailCount - 1));
+      const f2 = fade * fade;
+
+      pos.setXYZ(i * 2, b.x, b.y, b.z);
+      pos.setXYZ(i * 2 + 1, t.x, t.y, t.z);
+
+      col.setXYZ(i * 2, edgeColor.r * f2 * 0.4, edgeColor.g * f2 * 0.4, edgeColor.b * f2 * 0.4);
+      col.setXYZ(
+        i * 2 + 1,
+        (edgeColor.r * 0.55 + coreColor.r * 0.45) * f2,
+        (edgeColor.g * 0.55 + coreColor.g * 0.45) * f2,
+        (edgeColor.b * 0.55 + coreColor.b * 0.45) * f2,
+      );
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    this.trailMesh.visible = true;
   }
 
   public spawnSprite(opts: {
@@ -291,17 +312,30 @@ export class ArpgVfx {
     vx?: number;
     vy?: number;
     vz?: number;
+    flat?: boolean;
     rotY?: number;
     spin?: number;
-    flat?: boolean;
     additive?: boolean;
   }): void {
-    const slot = this.sprites[this.spriteCursor];
-    this.spriteCursor = (this.spriteCursor + 1) % this.sprites.length;
+    let slot: SpriteParticle | null = null;
+    for (let i = 0; i < this.sprites.length; i++) {
+      if (!this.sprites[i].active) {
+        slot = this.sprites[i];
+        break;
+      }
+    }
+    if (!slot) slot = this.sprites[0];
+
+    const col = opts.tile % 4;
+    const row = Math.floor(opts.tile / 4);
+    slot.mat.map!.offset.set(col * 0.25, 1 - (row + 1) * 0.25);
+    slot.mat.color.setHex(opts.color);
+    slot.mat.blending = opts.additive === false ? THREE.NormalBlending : THREE.AdditiveBlending;
+    slot.mat.opacity = 1;
 
     slot.active = true;
-    slot.age = 0;
     slot.life = opts.life;
+    slot.maxLife = opts.life;
     slot.vx = opts.vx ?? 0;
     slot.vy = opts.vy ?? 0;
     slot.vz = opts.vz ?? 0;
@@ -309,342 +343,602 @@ export class ArpgVfx {
     slot.endScale = opts.endScale;
     slot.spin = opts.spin ?? 0;
     slot.flat = Boolean(opts.flat);
+    slot.rotY = opts.rotY ?? 0;
 
-    slot.mat.uniforms.uColor.value.setHex(opts.color);
-    slot.mat.uniforms.uTile.value.set(opts.tile % 4, 3 - Math.floor(opts.tile / 4));
-    slot.mat.uniforms.uAlpha.value = 1;
-    slot.mat.blending = (opts.additive ?? true) ? THREE.AdditiveBlending : THREE.NormalBlending;
-
+    slot.mesh.visible = true;
     slot.mesh.position.set(opts.x, opts.y, opts.z);
     slot.mesh.scale.setScalar(opts.startScale);
     if (slot.flat) {
-      slot.mesh.rotation.set(-Math.PI / 2, 0, opts.rotY ?? 0);
+      slot.mesh.rotation.set(-Math.PI / 2, 0, slot.rotY);
     } else {
-      slot.mesh.rotation.set(0, 0, opts.rotY ?? 0);
+      slot.mesh.rotation.set(0, 0, slot.rotY);
     }
-    slot.mesh.visible = true;
   }
 
-  /** Crisp 3D horizontal sword slash crescent! */
-  public emitSlashArc(x: number, z: number, facingAngle: number, radius: number, color: number): void {
+  public emitSlashBurst(x: number, z: number, facing: number, color: number, scale = 3.1): void {
+    const ox = Math.sin(facing) * 1.15;
+    const oz = Math.cos(facing) * 1.15;
     this.spawnSprite({
-      tile: VFX_TILE.SLASH,
-      x: x + Math.sin(facingAngle) * (radius * 0.42),
+      tile: VFX_TILE.SLASH_02,
+      x: x + ox,
       y: 1.05,
-      z: z + Math.cos(facingAngle) * (radius * 0.42),
+      z: z + oz,
       color,
-      startScale: radius * 1.45,
-      endScale: radius * 1.95,
-      life: 0.22,
-      rotY: facingAngle - Math.PI * 0.5,
-      spin: 2.2,
+      startScale: scale * 0.78,
+      endScale: scale * 1.15,
+      life: 0.2,
       flat: true,
+      rotY: -facing + Math.PI * 0.5,
     });
-    // Crisp impact spark flare at blade tip
     this.spawnSprite({
-      tile: VFX_TILE.STAR,
-      x: x + Math.sin(facingAngle) * (radius * 0.8),
-      y: 1.1,
-      z: z + Math.cos(facingAngle) * (radius * 0.8),
-      color: 0xfff4c2,
-      startScale: 0.9,
-      endScale: 0.2,
-      life: 0.18,
-      spin: 5,
+      tile: VFX_TILE.SLASH_03,
+      x: x + ox,
+      y: 1.08,
+      z: z + oz,
+      color: 0xffffff,
+      startScale: scale * 0.65,
+      endScale: scale * 0.96,
+      life: 0.14,
+      flat: true,
+      rotY: -facing + Math.PI * 0.5,
     });
   }
 
-  /** Hit starburst + radial shockwave ring on melee/arrow/spell impact! */
-  public emitHitImpact(x: number, y: number, z: number, color: number, crit = false): void {
+  public emitHitImpact(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    color: number,
+    heavy: boolean,
+  ): void {
+    // Crisp bright flash + impact star + directional sparks + brief dynamic light flash!
     this.spawnSprite({
-      tile: crit ? VFX_TILE.MAGIC_STAR : VFX_TILE.STAR,
+      tile: heavy ? VFX_TILE.STAR_06 : VFX_TILE.SPARK_04,
       x,
       y,
       z,
-      color: crit ? 0xffe666 : color,
-      startScale: crit ? 1.7 : 1.05,
-      endScale: crit ? 2.5 : 1.45,
-      life: crit ? 0.26 : 0.18,
-      spin: crit ? 6 : 3,
+      color: heavy ? 0xffe066 : color,
+      startScale: heavy ? 1.45 : 0.95,
+      endScale: heavy ? 2.6 : 1.7,
+      life: heavy ? 0.22 : 0.15,
+      rotY: Math.random() * Math.PI * 2,
     });
-    if (crit) {
-      this.spawnSprite({
-        tile: VFX_TILE.RING,
+    this.spawnSprite({
+      tile: VFX_TILE.CIRCLE_02,
+      x,
+      y: 0.15,
+      z,
+      color: heavy ? 0xff9840 : color,
+      startScale: 0.6,
+      endScale: heavy ? 2.6 : 1.5,
+      life: 0.22,
+      flat: true,
+    });
+
+    // Directional sparks flying along the impact vector!
+    const sparkCount = heavy ? 10 : 5;
+    const len = Math.max(0.01, Math.hypot(dirX, dirZ));
+    const nx = dirX / len;
+    const nz = dirZ / len;
+    for (let i = 0; i < sparkCount; i++) {
+      const spread = (Math.random() - 0.5) * 1.15;
+      const cos = Math.cos(spread);
+      const sin = Math.sin(spread);
+      const sx = nx * cos - nz * sin;
+      const sz = nx * sin + nz * cos;
+      const spd = (heavy ? 5.5 : 3.8) + Math.random() * 4.2;
+      this.spawnDebrisOne(
         x,
-        y: 0.14,
+        y,
         z,
-        color: 0xffcc44,
-        startScale: 0.5,
-        endScale: 2.6,
-        life: 0.28,
-        flat: true,
-      });
+        sx * spd,
+        2.5 + Math.random() * 3.8,
+        sz * spd,
+        heavy ? 0xffcc55 : color,
+        heavy ? 0.65 : 0.45,
+        0.38,
+      );
     }
+
+    // Dynamic warm impact flash light!
+    this.impactLight.position.set(x, y + 0.6, z);
+    this.impactLight.color.setHex(heavy ? 0xffb84d : color);
+    this.impactLight.intensity = heavy ? 5.5 : 3.0;
+    this.impactLightTimer = heavy ? 0.12 : 0.07;
   }
 
-  /** AoE Nova / Corpse Explosion / Frost Nova / Meteor Blast! */
-  public emitNova(x: number, z: number, radius: number, color: number, innerColor = 0xffffff): void {
+  public emitPullVortex(cx: number, cz: number, radius: number): void {
     this.spawnSprite({
-      tile: VFX_TILE.RING,
-      x,
-      y: 0.14,
-      z,
-      color,
-      startScale: 0.6,
-      endScale: radius * 2.1,
+      tile: VFX_TILE.TWIRL_01,
+      x: cx,
+      y: 0.22,
+      z: cz,
+      color: 0xa86bff,
+      startScale: radius * 2.1,
+      endScale: 0.9,
+      life: 0.42,
+      flat: true,
+      spin: 9.0,
+    });
+    this.spawnSprite({
+      tile: VFX_TILE.CIRCLE_05,
+      x: cx,
+      y: 0.16,
+      z: cz,
+      color: 0xd9b3ff,
+      startScale: radius * 2.0,
+      endScale: 0.7,
       life: 0.36,
       flat: true,
     });
+  }
+
+  public emitChargeSlam(cx: number, cz: number, radius: number): void {
     this.spawnSprite({
-      tile: VFX_TILE.RUNE,
-      x,
+      tile: VFX_TILE.SCORCH_01,
+      x: cx,
       y: 0.12,
-      z,
-      color: innerColor,
-      startScale: radius * 1.4,
-      endScale: radius * 1.8,
-      life: 0.42,
-      spin: 2.4,
+      z: cz,
+      color: 0xff8a30,
+      startScale: radius * 0.9,
+      endScale: radius * 2.05,
+      life: 0.55,
       flat: true,
     });
     this.spawnSprite({
-      tile: VFX_TILE.SCORCH,
+      tile: VFX_TILE.CIRCLE_05,
+      x: cx,
+      y: 0.22,
+      z: cz,
+      color: 0xffe48a,
+      startScale: 0.8,
+      endScale: radius * 2.25,
+      life: 0.34,
+      flat: true,
+    });
+    this.emitDebrisBurst(cx, cz, 14, 0x8f887d, 'wood');
+    this.impactLight.position.set(cx, 1.5, cz);
+    this.impactLight.color.setHex(0xff9c42);
+    this.impactLight.intensity = 7.0;
+    this.impactLightTimer = 0.18;
+  }
+
+  public emitNova(x: number, z: number, radius: number, color: number, innerColor = 0xffffff): void {
+    this.spawnSprite({
+      tile: VFX_TILE.CIRCLE_05,
       x,
-      y: 0.95,
+      y: 0.18,
       z,
       color,
-      startScale: radius * 0.85,
-      endScale: radius * 1.4,
-      life: 0.32,
-      vy: 1.2,
+      startScale: 0.7,
+      endScale: radius * 2.1,
+      life: 0.34,
+      flat: true,
+      spin: 3.5,
+    });
+    this.spawnSprite({
+      tile: VFX_TILE.STAR_06,
+      x,
+      y: 0.35,
+      z,
+      color: innerColor,
+      startScale: 0.8,
+      endScale: radius * 1.45,
+      life: 0.26,
+      flat: true,
     });
   }
 
-  /** Visible 3D lightning ribbon connecting two points (works cleanly on mobile WebGL2!). */
+  /** Jagged crackling 3D lightning ribbon for R Colossus Titan Form & Storm Hammer procs! */
   public emitLightningRibbon(
     x1: number,
+    y1: number,
     z1: number,
     x2: number,
+    y2: number,
     z2: number,
-    color = 0x70e8ff,
+    color = 0x70ecff,
+    life = 0.16,
   ): void {
-    const dx = x2 - x1;
-    const dz = z2 - z1;
-    const len = Math.max(0.2, Math.hypot(dx, dz));
-    const mat = this.createAtlasMaterial(color, VFX_TILE.LIGHTNING, true);
-    const mesh = new THREE.Mesh(this.quadGeo, mat);
-    mesh.position.set((x1 + x2) * 0.5, 1.15, (z1 + z2) * 0.5);
-    mesh.scale.set(0.85, len * 1.05, 1);
-    mesh.rotation.set(-Math.PI / 2, 0, Math.atan2(dx, dz));
-    mesh.renderOrder = 11;
+    const segs = 6;
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const jitter = i === 0 || i === segs ? 0 : 0.45;
+      pts.push(
+        new THREE.Vector3(
+          x1 + (x2 - x1) * t + (Math.random() - 0.5) * jitter,
+          y1 + (y2 - y1) * t + (Math.random() - 0.5) * jitter * 0.7,
+          z1 + (z2 - z1) * t + (Math.random() - 0.5) * jitter,
+        ),
+      );
+    }
+    const verts: number[] = [];
+    const halfW = 0.095;
+    for (let i = 0; i < segs; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dir = new THREE.Vector3().subVectors(b, a).normalize();
+      const perp = new THREE.Vector3(-dir.z, 0.25, dir.x).normalize().multiplyScalar(halfW);
+      verts.push(
+        a.x - perp.x, a.y - perp.y, a.z - perp.z,
+        a.x + perp.x, a.y + perp.y, a.z + perp.z,
+        b.x + perp.x, b.y + perp.y, b.z + perp.z,
+        a.x - perp.x, a.y - perp.y, a.z - perp.z,
+        b.x + perp.x, b.y + perp.y, b.z + perp.z,
+        b.x - perp.x, b.y - perp.y, b.z - perp.z,
+      );
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 14;
     this.scene.add(mesh);
-    this.bolts.push({ mesh, age: 0, life: 0.2 });
+    this.ribbons.push({ mesh, life, maxLife: life });
   }
 
-  /** Ballistic wood/pottery/bone/gold shatter fountain! */
-  public emitDebrisBurst(
+  public emitColossusAuraBolt(heroX: number, heroZ: number): void {
+    const a1 = Math.random() * Math.PI * 2;
+    const a2 = a1 + (Math.random() * 1.8 + 0.8);
+    const r1 = 0.7 + Math.random() * 0.9;
+    const r2 = 1.1 + Math.random() * 1.4;
+    const y1 = 0.3 + Math.random() * 2.5;
+    const y2 = 0.1 + Math.random() * 1.8;
+    this.emitLightningRibbon(
+      heroX + Math.cos(a1) * r1,
+      y1,
+      heroZ + Math.sin(a1) * r1,
+      heroX + Math.cos(a2) * r2,
+      y2,
+      heroZ + Math.sin(a2) * r2,
+      Math.random() < 0.5 ? 0x72eeff : 0xffe48a,
+      0.14,
+    );
+  }
+
+  public emitHealBeam(fromX: number, fromZ: number, toX: number, toZ: number): void {
+    this.emitLightningRibbon(fromX, 1.4, fromZ, toX, 1.25, toZ, 0xffe478, 0.34);
+    this.emitNova(toX, toZ, 1.5, 0x6dff9e, 0xfff2b0);
+  }
+
+  public emitRollDust(x: number, z: number): void {
+    this.spawnSprite({
+      tile: VFX_TILE.DUST,
+      x: x + (Math.random() - 0.5) * 0.4,
+      y: 0.28,
+      z: z + (Math.random() - 0.5) * 0.4,
+      color: 0xc8c0b4,
+      startScale: 0.55,
+      endScale: 1.45,
+      life: 0.3,
+      vy: 0.6,
+      additive: false,
+    });
+  }
+
+  private spawnDebrisOne(
     x: number,
+    y: number,
     z: number,
-    count: number,
+    vx: number,
+    vy: number,
+    vz: number,
     colorHex: number,
-    kind: 'wood' | 'pottery' | 'bone' | 'gold' | 'spark',
+    scale: number,
+    life: number,
   ): void {
-    this.tmpColor.setHex(colorHex);
-    for (let i = 0; i < count; i++) {
-      const slot = this.debris[this.debrisCursor];
-      this.debrisCursor = (this.debrisCursor + 1) % this.debrisMax;
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 2.2 + Math.random() * 4.4;
-      slot.active = true;
-      slot.age = 0;
-      slot.life = kind === 'gold' ? 0.95 : 0.72 + Math.random() * 0.3;
-      slot.x = x + Math.cos(ang) * 0.25;
-      slot.y = 0.55 + Math.random() * 0.5;
-      slot.z = z + Math.sin(ang) * 0.25;
-      slot.vx = Math.cos(ang) * spd;
-      slot.vy = 3.6 + Math.random() * 3.8;
-      slot.vz = Math.sin(ang) * spd;
-      slot.rx = Math.random() * 6;
-      slot.ry = Math.random() * 6;
-      slot.rz = Math.random() * 6;
-      slot.vrx = (Math.random() - 0.5) * 14;
-      slot.vry = (Math.random() - 0.5) * 14;
-      slot.color.copy(this.tmpColor);
-      if (kind === 'wood') {
-        slot.scaleX = 1.6;
-        slot.scaleY = 0.45;
-        slot.scaleZ = 0.55;
-      } else if (kind === 'gold') {
-        slot.scaleX = 0.85;
-        slot.scaleY = 0.26;
-        slot.scaleZ = 0.85;
-      } else if (kind === 'bone') {
-        slot.scaleX = 1.3;
-        slot.scaleY = 0.42;
-        slot.scaleZ = 0.42;
-      } else {
-        slot.scaleX = 0.9;
-        slot.scaleY = 0.6;
-        slot.scaleZ = 0.9;
-      }
+    for (let i = 0; i < this.debris.length; i++) {
+      const p = this.debris[i];
+      if (p.active) continue;
+      p.active = true;
+      p.x = x;
+      p.y = y;
+      p.z = z;
+      p.vx = vx;
+      p.vy = vy;
+      p.vz = vz;
+      p.rx = Math.random() * 6;
+      p.ry = Math.random() * 6;
+      p.vrx = (Math.random() - 0.5) * 14;
+      p.vry = (Math.random() - 0.5) * 14;
+      p.life = life;
+      p.scale = scale;
+      p.color.setHex(colorHex);
+      return;
     }
   }
 
-  /** Spawns a crisp ground telegraph ring for boss slams. */
-  public spawnTelegraph(x: number, z: number, radius: number, duration: number): void {
-    const slot = this.telegraphs.find((t) => !t.active) ?? this.telegraphs[0];
-    slot.active = true;
-    slot.age = 0;
-    slot.duration = duration;
-    slot.radius = radius;
-    slot.group.position.set(x, 0, z);
-    slot.group.scale.setScalar(radius);
-    slot.fill.scale.setScalar(0.05);
-    slot.group.visible = true;
+  public emitDebrisBurst(x: number, z: number, count: number, colorHex: number, kind: 'wood' | 'pottery' | 'gold' = 'wood'): void {
+    for (let n = 0; n < count; n++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 2.4 + Math.random() * 4.4;
+      this.spawnDebrisOne(
+        x + (Math.random() - 0.5) * 0.35,
+        0.55 + Math.random() * 0.4,
+        z + (Math.random() - 0.5) * 0.35,
+        Math.cos(ang) * spd,
+        3.6 + Math.random() * 4.2,
+        Math.sin(ang) * spd,
+        colorHex,
+        kind === 'gold' ? 0.65 : 0.9 + Math.random() * 0.5,
+        0.75 + Math.random() * 0.4,
+      );
+    }
   }
 
-  /** Creates a Diablo 2 vertical rarity loot beam + glowing ground halo! */
-  public createLootBeam(x: number, z: number, colorHex: number, tall = false): LootBeamHandle {
+  /** Filling crimson ground circle danger zone (Mage fireblast / Berserker slam / Boss leap) */
+  public spawnCircleTelegraph(x: number, z: number, radius: number, duration: number, color = 0xff3b2f): void {
     const group = new THREE.Group();
-    group.position.set(x, 0, z);
+    group.position.set(x, 0.06, z);
 
-    const beamH = tall ? 5.6 : 3.8;
-    const beamMat = this.createAtlasMaterial(colorHex, VFX_TILE.BEAM, true);
-    beamMat.uniforms.uAlpha.value = tall ? 0.92 : 0.72;
+    const ringGeo = new THREE.RingGeometry(radius - 0.14, radius, 36);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false }),
+    );
+    const fillGeo = new THREE.CircleGeometry(radius, 36);
+    fillGeo.rotateX(-Math.PI / 2);
+    const fillMesh = new THREE.Mesh(
+      fillGeo,
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.32, depthWrite: false, toneMapped: false }),
+    );
+    fillMesh.scale.setScalar(0.05);
+    group.add(ring, fillMesh);
+    this.scene.add(group);
+    this.telegraphs.push({ group, fillMesh, life: duration, maxLife: duration, kind: 'circle' });
+  }
 
-    const p1 = new THREE.Mesh(this.quadGeo, beamMat);
-    p1.scale.set(tall ? 1.5 : 1.05, beamH, 1);
-    p1.position.y = beamH * 0.48;
-    p1.renderOrder = 9;
+  /** Filling frontal cone danger zone (Shield Knight bash / Paladin cleave) */
+  public spawnConeTelegraph(
+    x: number,
+    z: number,
+    facing: number,
+    radius: number,
+    arcRad: number,
+    duration: number,
+    color = 0xff4c33,
+  ): void {
+    const group = new THREE.Group();
+    group.position.set(x, 0.06, z);
+    group.rotation.y = facing;
 
-    const p2 = p1.clone();
-    p2.rotation.y = Math.PI / 2;
+    const ringGeo = new THREE.RingGeometry(radius - 0.14, radius, 20, 1, Math.PI / 2 - arcRad / 2, arcRad);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }),
+    );
 
-    const haloMat = this.createAtlasMaterial(colorHex, VFX_TILE.RING, true);
-    haloMat.uniforms.uAlpha.value = 0.85;
-    const halo = new THREE.Mesh(this.quadGeo, haloMat);
-    halo.rotation.x = -Math.PI / 2;
-    halo.position.y = 0.08;
-    halo.scale.setScalar(tall ? 1.9 : 1.35);
-    halo.renderOrder = 8;
+    const fillGeo = new THREE.CircleGeometry(radius, 20, Math.PI / 2 - arcRad / 2, arcRad);
+    fillGeo.rotateX(-Math.PI / 2);
+    const fillMesh = new THREE.Mesh(
+      fillGeo,
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, toneMapped: false }),
+    );
+    fillMesh.scale.setScalar(0.05);
+    group.add(ring, fillMesh);
+    this.scene.add(group);
+    this.telegraphs.push({ group, fillMesh, life: duration, maxLife: duration, kind: 'cone' });
+  }
 
-    group.add(p1, p2, halo);
+  /** Crisp crimson aim telegraph line for Crossbow Rangers before firing! */
+  public spawnAimLine(x: number, z: number, facing: number, length: number, duration: number): void {
+    const group = new THREE.Group();
+    group.position.set(x, 0.1, z);
+    group.rotation.y = facing;
+
+    const lineGeo = new THREE.PlaneGeometry(0.18, length);
+    lineGeo.rotateX(-Math.PI / 2);
+    lineGeo.translate(0, 0, length * 0.5);
+    const fillMesh = new THREE.Mesh(
+      lineGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xff3b3b,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    group.add(fillMesh);
+    this.scene.add(group);
+    this.telegraphs.push({ group, fillMesh, life: duration, maxLife: duration, kind: 'line' });
+  }
+
+  public createLootBeam(x: number, z: number, colorHex: number, tall: boolean): LootBeamHandle {
+    const group = new THREE.Group();
+    group.position.set(x, 0.06, z);
+
+    const h = tall ? 6.2 : 3.8;
+    const beamGeo = new THREE.CylinderGeometry(0.05, 0.24, h, 8, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: tall ? 0.62 : 0.42,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.y = h * 0.5;
+
+    const ringGeo = new THREE.RingGeometry(0.42, 0.68, 22);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    group.add(beam, ring);
     this.scene.add(group);
 
     return {
       group,
-      x,
-      z,
       dispose: () => {
         this.scene.remove(group);
+        beamGeo.dispose();
         beamMat.dispose();
-        haloMat.dispose();
+        ringGeo.dispose();
+        ringMat.dispose();
       },
     };
   }
 
-  /** Updates the pooled ground blob shadows for all active characters in 1 draw call. */
   public syncBlobShadows(entries: Array<{ x: number; z: number; scale: number }>): void {
-    const count = Math.min(entries.length, this.shadowMax);
-    for (let i = 0; i < count; i++) {
-      const e = entries[i];
-      this.dummy.position.set(e.x, 0.035, e.z);
-      this.dummy.rotation.set(0, 0, 0);
-      this.dummy.scale.setScalar(e.scale);
+    const max = Math.min(entries.length, this.shadowMesh.count);
+    for (let i = 0; i < this.shadowMesh.count; i++) {
+      if (i < max) {
+        const e = entries[i];
+        this.dummy.position.set(e.x, 0.03, e.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.setScalar(e.scale);
+      } else {
+        this.dummy.position.set(0, -25, 0);
+        this.dummy.scale.setScalar(0.001);
+      }
       this.dummy.updateMatrix();
       this.shadowMesh.setMatrixAt(i, this.dummy.matrix);
     }
-    this.shadowMesh.count = count;
     this.shadowMesh.instanceMatrix.needsUpdate = true;
   }
 
   public update(dt: number, camera: THREE.Camera): void {
-    // 1. Atlas sprite effects
-    for (const s of this.sprites) {
+    // Fade sword ribbon smoothly once active swing ends
+    if (this.trailFade > 0) {
+      this.trailFade = Math.max(0, this.trailFade - dt * 5.5);
+      this.trailMat.opacity = this.trailFade * 0.85;
+      if (this.trailFade <= 0) {
+        this.trailMesh.visible = false;
+        this.trailCount = 0;
+      }
+    }
+
+    // Impact PointLight flash decay
+    if (this.impactLightTimer > 0) {
+      this.impactLightTimer = Math.max(0, this.impactLightTimer - dt);
+      if (this.impactLightTimer <= 0) this.impactLight.intensity = 0;
+    }
+
+    // Update pooled VFX sprites
+    for (let i = 0; i < this.sprites.length; i++) {
+      const s = this.sprites[i];
       if (!s.active) continue;
-      s.age += dt;
-      if (s.age >= s.life) {
+      s.life -= dt;
+      if (s.life <= 0) {
         s.active = false;
         s.mesh.visible = false;
         continue;
       }
-      const t = s.age / s.life;
+      const t = 1 - s.life / s.maxLife;
       s.mesh.position.x += s.vx * dt;
       s.mesh.position.y += s.vy * dt;
       s.mesh.position.z += s.vz * dt;
-      const sc = THREE.MathUtils.lerp(s.startScale, s.endScale, 1 - (1 - t) * (1 - t));
+      const sc = s.startScale + (s.endScale - s.startScale) * t;
       s.mesh.scale.setScalar(sc);
+      s.mat.opacity = t < 0.18 ? t / 0.18 : Math.max(0, 1 - (t - 0.18) / 0.82);
+
       if (s.flat) {
-        s.mesh.rotation.z += s.spin * dt;
+        s.rotY += s.spin * dt;
+        s.mesh.rotation.set(-Math.PI / 2, 0, s.rotY);
       } else {
         s.mesh.quaternion.copy(camera.quaternion);
-        s.mesh.rotateZ(s.spin * s.age);
-      }
-      s.mat.uniforms.uAlpha.value = Math.sin(Math.min(1, t * 4) * Math.PI * 0.5) * (1 - t * t);
-    }
-
-    // 2. Chain lightning ribbons
-    for (let i = this.bolts.length - 1; i >= 0; i--) {
-      const b = this.bolts[i];
-      b.age += dt;
-      if (b.age >= b.life) {
-        this.scene.remove(b.mesh);
-        (b.mesh.material as THREE.Material).dispose();
-        this.bolts.splice(i, 1);
-      } else {
-        const mat = b.mesh.material as THREE.ShaderMaterial;
-        mat.uniforms.uAlpha.value = 1 - b.age / b.life;
+        s.rotY += s.spin * dt;
+        s.mesh.rotateZ(s.rotY);
       }
     }
 
-    // 3. Ballistic debris & gold coins
-    let visibleDebris = 0;
-    for (let i = 0; i < this.debrisMax; i++) {
-      const c = this.debris[i];
-      if (!c.active) continue;
-      c.age += dt;
-      if (c.age >= c.life) {
-        c.active = false;
+    // Update ballistic debris & sparks
+    let debrisDirty = false;
+    for (let i = 0; i < this.debris.length; i++) {
+      const p = this.debris[i];
+      if (!p.active) continue;
+      debrisDirty = true;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        this.dummy.position.set(0, -25, 0);
+        this.dummy.scale.setScalar(0.001);
+        this.dummy.updateMatrix();
+        this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
         continue;
       }
-      c.vy -= 18 * dt;
-      c.x += c.vx * dt;
-      c.y += c.vy * dt;
-      c.z += c.vz * dt;
-      if (c.y < 0.08) {
-        c.y = 0.08;
-        c.vy = Math.abs(c.vy) * 0.42;
-        c.vx *= 0.72;
-        c.vz *= 0.72;
+      p.vy -= 18 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      if (p.y < 0.08) {
+        p.y = 0.08;
+        p.vy = Math.abs(p.vy) * 0.35;
+        p.vx *= 0.62;
+        p.vz *= 0.62;
       }
-      c.rx += c.vrx * dt;
-      c.ry += c.vry * dt;
-      const fade = 1 - Math.max(0, (c.age / c.life - 0.65) / 0.35);
-      this.dummy.position.set(c.x, c.y, c.z);
-      this.dummy.rotation.set(c.rx, c.ry, c.rz);
-      this.dummy.scale.set(c.scaleX * fade, c.scaleY * fade, c.scaleZ * fade);
+      p.rx += p.vrx * dt;
+      p.ry += p.vry * dt;
+      const fade = Math.min(1, p.life * 2.5);
+      this.dummy.position.set(p.x, p.y, p.z);
+      this.dummy.rotation.set(p.rx, p.ry, 0);
+      this.dummy.scale.setScalar(p.scale * fade);
       this.dummy.updateMatrix();
-      this.debrisMesh.setMatrixAt(visibleDebris, this.dummy.matrix);
-      this.debrisMesh.setColorAt(visibleDebris, c.color);
-      visibleDebris++;
+      this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
+      this.debrisMesh.setColorAt(i, p.color);
     }
-    this.debrisMesh.count = visibleDebris;
-    this.debrisMesh.instanceMatrix.needsUpdate = true;
-    if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
+    if (debrisDirty) {
+      this.debrisMesh.instanceMatrix.needsUpdate = true;
+      if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
+    }
 
-    // 4. Boss telegraphs
-    for (const tg of this.telegraphs) {
-      if (!tg.active) continue;
-      tg.age += dt;
-      if (tg.age >= tg.duration) {
-        tg.active = false;
-        tg.group.visible = false;
-        continue;
+    // Update 3D lightning / heal ribbons
+    for (let i = this.ribbons.length - 1; i >= 0; i--) {
+      const r = this.ribbons[i];
+      r.life -= dt;
+      if (r.life <= 0) {
+        this.scene.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        (r.mesh.material as THREE.Material).dispose();
+        this.ribbons.splice(i, 1);
+      } else {
+        (r.mesh.material as THREE.MeshBasicMaterial).opacity = r.life / r.maxLife;
       }
-      const p = tg.age / tg.duration;
-      tg.fill.scale.setScalar(Math.max(0.05, p));
-      const flash = p > 0.75 ? 0.5 + 0.5 * Math.sin(tg.age * 45) : 0;
-      (tg.ring.material as THREE.MeshBasicMaterial).color.setHex(flash > 0.5 ? 0xffffff : 0xffd28a);
+    }
+
+    // Update tactical ground telegraphs
+    for (let i = this.telegraphs.length - 1; i >= 0; i--) {
+      const tg = this.telegraphs[i];
+      tg.life -= dt;
+      if (tg.life <= 0) {
+        this.scene.remove(tg.group);
+        tg.group.traverse((o) => {
+          if (o instanceof THREE.Mesh) {
+            o.geometry.dispose();
+            (o.material as THREE.Material).dispose();
+          }
+        });
+        this.telegraphs.splice(i, 1);
+      } else {
+        const p = 1 - tg.life / tg.maxLife;
+        if (tg.kind === 'line') {
+          (tg.fillMesh.material as THREE.MeshBasicMaterial).opacity = 0.35 + p * 0.55;
+        } else {
+          tg.fillMesh.scale.setScalar(0.08 + p * 0.92);
+        }
+      }
     }
   }
 }

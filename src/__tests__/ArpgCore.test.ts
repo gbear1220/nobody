@@ -1,146 +1,123 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import {
+  buildCatacombMap,
+  cellToWorld,
+  isCellWalkable,
+  MAP_COLS,
+  MAP_ROWS,
+  resolveMapCollision,
+} from '@/arpg/DungeonMap';
 import { KAYKIT_PALETTES, swatchCellRect } from '@/arpg/PaletteRecolor';
 import {
   ENEMY_ARCHETYPES,
-  HERO_CLASSES,
-  SKILL_UPGRADES,
+  HERO_STARTER_WEAPON,
+  SKILL_SPECS,
   WEAPON_LOOT_POOL,
-  ZONES,
-  type HeroClassId,
-  type ZoneId,
 } from '@/arpg/types';
-import {
-  generateZoneLayout,
-  GRID_COLS,
-  GRID_ROWS,
-  resolveWorldCollision,
-  WORLD_HALF,
-} from '@/arpg/ZoneLayout';
 
 const ARPG_ASSETS_ROOT = path.resolve(process.cwd(), 'public/assets/arpg');
 
-describe('NOBODY Reverse-ARPG Core Systems', () => {
-  it('generates 3 distinct 3x3 Diablo-style modular zones with valid spawn, boss, props, destructibles, shrines, and lights', () => {
-    const zoneIds: ZoneId[] = ['crypt', 'outpost', 'citadel'];
+describe('NOBODY — Single-Class Melee Warrior Vertical Slice', () => {
+  it('builds a balanced non-rectangular 100% 3D catacomb map with real floor tiles, walls, torches, destructibles, and 5 human adventurer parties', () => {
+    const map = buildCatacombMap(2026);
 
-    for (const zoneId of zoneIds) {
-      const layout = generateZoneLayout(zoneId, 4242);
-      expect(layout.zoneId).toBe(zoneId);
-      expect(layout.chunks).toHaveLength(GRID_COLS * GRID_ROWS);
+    // Non-rectangular: must have both walkable tiles and void tiles!
+    const totalCells = MAP_COLS * MAP_ROWS;
+    expect(map.floors.length).toBeGreaterThan(80);
+    expect(map.floors.length).toBeLessThan(totalCells - 80);
 
-      const spawnChunk = layout.chunks.find((c) => c.isSpawn);
-      const bossChunk = layout.chunks.find((c) => c.isBoss);
-      expect(spawnChunk).toBeDefined();
-      expect(bossChunk).toBeDefined();
+    // Must use real 3D KayKit floor tile assets (stone, grate, wood, dirt)
+    const floorAssets = new Set(map.floors.map((f) => f.asset));
+    expect(floorAssets.has('dungeon/floor_tile_large.gltf')).toBe(true);
+    expect(floorAssets.has('dungeon/floor_tile_big_grate.gltf')).toBe(true);
+    expect(floorAssets.has('dungeon/floor_wood_large_dark.gltf')).toBe(true);
+    expect(floorAssets.has('dungeon/floor_dirt_large_rocky.gltf')).toBe(true);
 
-      // Spawn & Boss coordinates should not be embedded inside static colliders
-      const resolvedSpawn = resolveWorldCollision(layout.spawnPoint.x, layout.spawnPoint.z, 0.45, layout);
-      expect(Math.hypot(resolvedSpawn.x - layout.spawnPoint.x, resolvedSpawn.z - layout.spawnPoint.z)).toBeLessThan(0.2);
+    // Spawn & Boss points must be cleanly walkable & unobstructed
+    const resolvedSpawn = resolveMapCollision(map.spawnPoint.x, map.spawnPoint.z, 0.46, map);
+    expect(Math.hypot(resolvedSpawn.x - map.spawnPoint.x, resolvedSpawn.z - map.spawnPoint.z)).toBeLessThan(0.15);
 
-      const resolvedBoss = resolveWorldCollision(layout.bossPoint.x, layout.bossPoint.z, 0.7, layout);
-      expect(Math.hypot(resolvedBoss.x - layout.bossPoint.x, resolvedBoss.z - layout.bossPoint.z)).toBeLessThan(0.25);
+    const resolvedBoss = resolveMapCollision(map.bossPoint.x, map.bossPoint.z, 0.8, map);
+    expect(Math.hypot(resolvedBoss.x - map.bossPoint.x, resolvedBoss.z - map.bossPoint.z)).toBeLessThan(0.2);
 
-      expect(layout.props.length).toBeGreaterThanOrEqual(40);
-      expect(layout.destructibles.length).toBeGreaterThanOrEqual(12);
-      expect(layout.shrines.length).toBeGreaterThanOrEqual(1);
-      expect(layout.torches.length).toBeGreaterThanOrEqual(4);
-      expect(layout.encounterAnchors.length).toBeGreaterThanOrEqual(5);
+    // Every 3D floor tile, wall, prop, and destructible GLTF/GLB must exist on disk!
+    for (const f of map.floors) {
+      expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, f.asset)), `Missing floor GLTF: ${f.asset}`).toBe(true);
+    }
+    for (const p of map.props) {
+      expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, p.asset)), `Missing prop GLTF: ${p.asset}`).toBe(true);
+    }
+    for (const d of map.destructibles) {
+      expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, d.asset)), `Missing destructible GLTF: ${d.asset}`).toBe(true);
+    }
 
-      // Every prop/destructible asset path must exist on disk!
-      for (const p of layout.props) {
-        const full = path.join(ARPG_ASSETS_ROOT, p.asset.replace(/^\//, ''));
-        expect(fs.existsSync(full), `Missing world prop asset in ${zoneId}: ${p.asset}`).toBe(true);
-      }
-      for (const d of layout.destructibles) {
-        const full = path.join(ARPG_ASSETS_ROOT, d.asset.replace(/^\//, ''));
-        expect(fs.existsSync(full), `Missing destructible asset in ${zoneId}: ${d.asset}`).toBe(true);
+    // 5 Handcrafted Human Adventurer Parties including Tank, Mage, Ranger, Healer, and Boss!
+    expect(map.parties).toHaveLength(5);
+    const rolesPresent = new Set<string>();
+    for (const party of map.parties) {
+      expect(party.aggroRadius).toBeGreaterThanOrEqual(8);
+      expect(party.leashRadius).toBeGreaterThan(party.aggroRadius);
+      for (const m of party.members) {
+        const arch = ENEMY_ARCHETYPES[m.archetypeId];
+        expect(arch, `Missing enemy archetype ${m.archetypeId}`).toBeDefined();
+        rolesPresent.add(arch.role);
       }
     }
+    expect(rolesPresent.has('tank')).toBe(true);
+    expect(rolesPresent.has('mage')).toBe(true);
+    expect(rolesPresent.has('ranged')).toBe(true);
+    expect(rolesPresent.has('healer')).toBe(true);
+    expect(rolesPresent.has('boss')).toBe(true);
   });
 
-  it('clamps entities inside world perimeter and pushes them smoothly out of building/pillar colliders', () => {
-    const layout = generateZoneLayout('outpost', 1337);
-    const clamped = resolveWorldCollision(999, -999, 0.5, layout);
-    expect(clamped.x).toBeLessThanOrEqual(WORLD_HALF - 0.5);
-    expect(clamped.z).toBeGreaterThanOrEqual(-(WORLD_HALF - 0.5));
+  it('prevents hero and enemies from walking off non-rectangular floor edges into the abyss', () => {
+    const map = buildCatacombMap(2026);
+    // Row 0 Col 0 is void ('.'); cell (6, 14) is walkable ('A')
+    expect(isCellWalkable(map.grid, 0, 0)).toBe(false);
+    expect(isCellWalkable(map.grid, 6, 14)).toBe(true);
 
-    // Pick any BoxCollider and verify pushing out of its interior resolves outside it
-    const box = layout.colliders[0];
-    expect(box).toBeDefined();
-    const cx = (box.minX + box.maxX) * 0.5;
-    const cz = (box.minZ + box.maxZ) * 0.5;
-    const pushed = resolveWorldCollision(cx + 0.05, cz + 0.02, 0.5, layout);
-    const outsideX = pushed.x <= box.minX - 0.49 || pushed.x >= box.maxX + 0.49;
-    const outsideZ = pushed.z <= box.minZ - 0.49 || pushed.z >= box.maxZ + 0.49;
-    expect(outsideX || outsideZ).toBe(true);
+    // Pushing right against the north wall of Awakening Crypt (row 12 col 6 -> row 11 col 6 is void!)
+    expect(isCellWalkable(map.grid, 6, 11)).toBe(false);
+    const tileCenter = cellToWorld(6, 12);
+    const pushed = resolveMapCollision(tileCenter.x, tileCenter.z - 1.95, 0.46, map);
+    expect(pushed.z).toBeGreaterThan(tileCenter.z - 1.3);
   });
 
-  it('surgically recolors KayKit 8x4 swatch grid without corrupting human skin or eyes', () => {
-    // Verify exact 128x256 cell geometry on 1024x1024 KayKit atlas
+  it('defines exact QWER/D/F skill specs (Q channeling 0 CD, W pull, E charge, R colossus, D heal, F roll)', () => {
+    expect(SKILL_SPECS.Q.channeling).toBe(true);
+    expect(SKILL_SPECS.Q.cooldown).toBe(0);
+    expect(SKILL_SPECS.W.cooldown).toBeGreaterThan(0);
+    expect(SKILL_SPECS.E.cooldown).toBeGreaterThan(0);
+    expect(SKILL_SPECS.R.cooldown).toBeGreaterThan(15);
+    expect(SKILL_SPECS.D.cooldown).toBeGreaterThan(0);
+    expect(SKILL_SPECS.F.cooldown).toBeGreaterThan(0);
+  });
+
+  it('preserves human skin/eye cells in KayKit recolors and has all CC0 SFX, UI borders, weapons & characters on disk', () => {
     expect(swatchCellRect(0, 0, 1024, 1024)).toEqual({ x: 0, y: 0, w: 128, h: 256 });
-    expect(swatchCellRect(7, 3, 1024, 1024)).toEqual({ x: 896, y: 768, w: 128, h: 256 });
-
-    // Every non-skeleton palette must NOT overwrite human skin (col 0, row 0) or eyes (col 2, row 0)
     for (const [paletteId, spec] of Object.entries(KAYKIT_PALETTES)) {
       if (paletteId.startsWith('skel_')) continue;
-      for (const op of spec.swatches) {
-        const touchesSkin = op.col === 0 && op.row === 0;
-        const touchesEyes = op.col === 2 && op.row === 0;
-        expect(touchesSkin, `Palette ${paletteId} must not recolor human skin cell (0,0)`).toBe(false);
-        expect(touchesEyes, `Palette ${paletteId} must not recolor human eye cell (2,0)`).toBe(false);
-      }
-    }
-  });
-
-  it('has complete 3-class hero weapons, D2 loot tiers, enemy archetypes, and all GLTF/GLB files present on disk', () => {
-    const classes: HeroClassId[] = ['warrior', 'mage', 'archer'];
-    for (const cls of classes) {
-      const def = HERO_CLASSES[cls];
-      const pool = WEAPON_LOOT_POOL.filter((w) => w.heroClass === cls);
-      expect(pool.some((w) => w.rarity === 'magic')).toBe(true);
-      expect(pool.some((w) => w.rarity === 'rare')).toBe(true);
-      expect(pool.some((w) => w.rarity === 'unique')).toBe(true);
-
-      const charPath = path.join(ARPG_ASSETS_ROOT, 'characters', `${def.model}.glb`);
-      expect(fs.existsSync(charPath), `Missing hero GLB: ${charPath}`).toBe(true);
-      for (const w of [def.starterWeapon, ...pool]) {
-        const rightPath = path.join(ARPG_ASSETS_ROOT, 'weapons', `${w.rightAsset}.gltf`);
-        expect(fs.existsSync(rightPath), `Missing weapon GLTF: ${w.rightAsset}`).toBe(true);
-        if (w.leftAsset) {
-          const leftPath = path.join(ARPG_ASSETS_ROOT, 'weapons', `${w.leftAsset}.gltf`);
-          expect(fs.existsSync(leftPath), `Missing offhand GLTF: ${w.leftAsset}`).toBe(true);
-        }
+      for (const sw of spec.swatches) {
+        expect(sw.col === 0 && sw.row === 0, `${paletteId} touched skin`).toBe(false);
+        expect(sw.col === 2 && sw.row === 0, `${paletteId} touched eyes`).toBe(false);
       }
     }
 
-    // Check enemy models & weapons & palettes
-    for (const e of Object.values(ENEMY_ARCHETYPES)) {
-      const charPath = path.join(ARPG_ASSETS_ROOT, 'characters', `${e.model}.glb`);
-      expect(fs.existsSync(charPath), `Missing enemy GLB: ${charPath}`).toBe(true);
-      expect(KAYKIT_PALETTES[e.paletteId], `Missing palette ${e.paletteId}`).toBeDefined();
-      const rightPath = path.join(ARPG_ASSETS_ROOT, 'weapons', `${e.rightWeapon}.gltf`);
-      expect(fs.existsSync(rightPath), `Missing enemy weapon GLTF: ${e.rightWeapon}`).toBe(true);
-      if (e.leftWeapon) {
-        const leftPath = path.join(ARPG_ASSETS_ROOT, 'weapons', `${e.leftWeapon}.gltf`);
-        expect(fs.existsSync(leftPath), `Missing enemy offhand GLTF: ${e.leftWeapon}`).toBe(true);
+    // Verify starter & loot weapons exist
+    for (const w of [HERO_STARTER_WEAPON, ...WEAPON_LOOT_POOL]) {
+      expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'weapons', `${w.rightAsset}.gltf`))).toBe(true);
+      if (w.leftAsset) {
+        expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'weapons', `${w.leftAsset}.gltf`))).toBe(true);
       }
     }
 
-    // Check zone definitions & zero "Lv." wording in upgrades
-    for (const z of Object.values(ZONES)) {
-      expect(ENEMY_ARCHETYPES[z.bossId]?.isBoss).toBe(true);
-      for (const id of z.enemyPool) {
-        expect(ENEMY_ARCHETYPES[id]).toBeDefined();
-      }
+    // Verify CC0 Diablo UI borders & real CC0 audio assets exist
+    expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'ui/orb-border.png'))).toBe(true);
+    expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'ui/slot-border.png'))).toBe(true);
+    for (const sfx of ['swish1.wav', 'swish_heavy.wav', 'hit_chop.ogg', 'armor_clang.wav', 'roll_cloth.wav', 'potion_heal.wav', 'colossus_roar.wav', 'dungeon_ambience.ogg']) {
+      expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'sfx', sfx)), `Missing CC0 SFX: ${sfx}`).toBe(true);
     }
-    for (const sk of SKILL_UPGRADES) {
-      expect(sk.name).not.toMatch(/Lv\.?/i);
-      expect(sk.desc).not.toMatch(/Lv\.?/i);
-    }
-
-    // Check VFX atlas exists
-    expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'vfx-atlas.png'))).toBe(true);
   });
 });

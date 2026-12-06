@@ -1,30 +1,137 @@
 import type { ItemRarity } from './types';
 
+type SfxKey =
+  | 'swish1'
+  | 'swish2'
+  | 'swish_heavy'
+  | 'swing1'
+  | 'swing2'
+  | 'steel_draw'
+  | 'magic_pull'
+  | 'spell_cast'
+  | 'armor_clang'
+  | 'armor_hit'
+  | 'roll_cloth'
+  | 'potion_heal'
+  | 'coin1'
+  | 'coin2'
+  | 'colossus_roar'
+  | 'hit_chop'
+  | 'hit_slice1'
+  | 'hit_slice2'
+  | 'pot_break'
+  | 'slam_impact'
+  | 'step1'
+  | 'step2'
+  | 'ui_click'
+  | 'dungeon_ambience';
+
+const SFX_FILES: Record<SfxKey, string> = {
+  swish1: '/assets/arpg/sfx/swish1.wav',
+  swish2: '/assets/arpg/sfx/swish2.wav',
+  swish_heavy: '/assets/arpg/sfx/swish_heavy.wav',
+  swing1: '/assets/arpg/sfx/swing1.wav',
+  swing2: '/assets/arpg/sfx/swing2.wav',
+  steel_draw: '/assets/arpg/sfx/steel_draw.wav',
+  magic_pull: '/assets/arpg/sfx/magic_pull.wav',
+  spell_cast: '/assets/arpg/sfx/spell_cast.wav',
+  armor_clang: '/assets/arpg/sfx/armor_clang.wav',
+  armor_hit: '/assets/arpg/sfx/armor_hit.wav',
+  roll_cloth: '/assets/arpg/sfx/roll_cloth.wav',
+  potion_heal: '/assets/arpg/sfx/potion_heal.wav',
+  coin1: '/assets/arpg/sfx/coin1.wav',
+  coin2: '/assets/arpg/sfx/coin2.wav',
+  colossus_roar: '/assets/arpg/sfx/colossus_roar.wav',
+  hit_chop: '/assets/arpg/sfx/hit_chop.ogg',
+  hit_slice1: '/assets/arpg/sfx/hit_slice1.ogg',
+  hit_slice2: '/assets/arpg/sfx/hit_slice2.ogg',
+  pot_break: '/assets/arpg/sfx/pot_break.ogg',
+  slam_impact: '/assets/arpg/sfx/slam_impact.ogg',
+  step1: '/assets/arpg/sfx/step1.ogg',
+  step2: '/assets/arpg/sfx/step2.ogg',
+  ui_click: '/assets/arpg/sfx/ui_click.ogg',
+  dungeon_ambience: '/assets/arpg/sfx/dungeon_ambience.ogg',
+};
+
 /**
- * Cozy-Gothic Diablo-2-inspired Web Audio Synthesizer & Subtle Dark Lute BGM.
- * Zero external MP3 dependencies, mobile Safari safe (auto-unlock & 'interrupted' recovery).
+ * Multi-layered Real CC0 Combat Foley Audio Engine + Stone Crypt Reverb!
+ * - Replaces toy oscillator beeps with real CC0 WAV/OGG sword swishes, steel clangs,
+ *   heavy meaty chops, wood/pot breaks, cloth combat rolls, potion bubbles & subterranean ambience.
+ * - Routes combat SFX through a lightweight procedural stone-crypt ConvolverNode (~18% wet)
+ *   + layers a crisp sub-bass impact thump on melee hits and slams for visceral Diablo weight.
  */
 export class ArpgAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private noiseBuf: AudioBuffer | null = null;
+  private dryBus: GainNode | null = null;
+  private reverbBus: GainNode | null = null;
+  private buffers = new Map<SfxKey, AudioBuffer>();
+  private loadingStarted = false;
+  private ambienceNode: AudioBufferSourceNode | null = null;
   private muted = false;
-  private bgmTimer: number | null = null;
-  private bgmStep = 0;
   private lastHitTs = 0;
-  private lastCoinTs = 0;
 
-  constructor() {
-    if (typeof window !== 'undefined') {
-      const unlock = () => this.ensureUnlocked();
-      window.addEventListener('pointerdown', unlock, { passive: true });
-      window.addEventListener('keydown', unlock, { passive: true });
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && this.ctx && this.ctx.state !== 'running') {
-          this.ctx.resume().catch(() => {});
-        }
-      });
+  public ensureUnlocked(): void {
+    if (!this.ctx) {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.72;
+      this.master.connect(this.ctx.destination);
+
+      this.dryBus = this.ctx.createGain();
+      this.dryBus.gain.value = 1.0;
+      this.dryBus.connect(this.master);
+
+      // Subtle Stone Crypt Reverb (0.45s decaying stereo impulse response)
+      const convolver = this.ctx.createConvolver();
+      convolver.buffer = this.buildCryptImpulse(this.ctx, 0.45, 2.8);
+      this.reverbBus = this.ctx.createGain();
+      this.reverbBus.gain.value = 0.22;
+      convolver.connect(this.reverbBus);
+      this.reverbBus.connect(this.master);
     }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    if (!this.loadingStarted) {
+      this.loadingStarted = true;
+      void this.preloadAll();
+    }
+  }
+
+  private buildCryptImpulse(ctx: AudioContext, durationSec: number, decay: number): AudioBuffer {
+    const len = Math.floor(ctx.sampleRate * durationSec);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, decay);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+    }
+    return buf;
+  }
+
+  private async preloadAll(): Promise<void> {
+    if (!this.ctx) return;
+    const entries = Object.entries(SFX_FILES) as Array<[SfxKey, string]>;
+    await Promise.all(
+      entries.map(async ([key, url]) => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok || !this.ctx) return;
+          const arr = await res.arrayBuffer();
+          const decoded = await this.ctx.decodeAudioData(arr);
+          this.buffers.set(key, decoded);
+        } catch {
+          // Non-fatal fallback
+        }
+      }),
+    );
+    this.startAmbience();
   }
 
   public isMuted(): boolean {
@@ -34,298 +141,204 @@ export class ArpgAudio {
   public toggleMute(): boolean {
     this.muted = !this.muted;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.42, this.ctx.currentTime, 0.04);
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.04);
     }
     return this.muted;
   }
 
-  public ensureUnlocked(): void {
-    if (typeof window === 'undefined') return;
-    if (!this.ctx) {
-      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!Ctx) return;
-      this.ctx = new Ctx();
-      this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.42;
-      const comp = this.ctx.createDynamicsCompressor();
-      this.master.connect(comp);
-      comp.connect(this.ctx.destination);
-
-      // Pre-bake 0.6s white noise buffer for zero-GC impacts/slashes
-      const len = Math.floor(this.ctx.sampleRate * 0.6);
-      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const ch = this.noiseBuf.getChannelData(0);
-      for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
-    }
-    if (this.ctx.state !== 'running') {
-      this.ctx.resume().catch(() => {});
-    }
-  }
-
-  /** Subtle Tristram-inspired D-minor gothic acoustic pluck arpeggio. */
-  public startBgm(): void {
-    if (this.bgmTimer !== null || typeof window === 'undefined') return;
-    const notes = [146.83, 220.0, 293.66, 349.23, 329.63, 293.66, 220.0, 261.63, 130.81, 196.0, 261.63, 329.63, 293.66, 246.94, 220.0, 174.61];
-    this.bgmTimer = window.setInterval(() => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running' || !this.master) return;
-      const now = this.ctx.currentTime;
-      const freq = notes[this.bgmStep % notes.length];
-      this.bgmStep++;
-
-      const osc = this.ctx.createOscillator();
-      const filter = this.ctx.createBiquadFilter();
-      const gain = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now);
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(1100, now);
-      filter.frequency.exponentialRampToValueAtTime(260, now + 0.55);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.085, now + 0.014);
-      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.62);
-
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(this.master);
-      osc.start(now);
-      osc.stop(now + 0.64);
-
-      // Soft dungeon bass pulse every 4 steps
-      if (this.bgmStep % 4 === 1) {
-        const sub = this.ctx.createOscillator();
-        const sg = this.ctx.createGain();
-        sub.type = 'sine';
-        sub.frequency.setValueAtTime(freq * 0.5, now);
-        sg.gain.setValueAtTime(0.001, now);
-        sg.gain.linearRampToValueAtTime(0.08, now + 0.04);
-        sg.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
-        sub.connect(sg);
-        sg.connect(this.master);
-        sub.start(now);
-        sub.stop(now + 1.15);
-      }
-    }, 340);
-  }
-
-  public stopBgm(): void {
-    if (this.bgmTimer !== null) {
-      clearInterval(this.bgmTimer);
-      this.bgmTimer = null;
-    }
-  }
-
-  private ready(): boolean {
-    return !this.muted && Boolean(this.ctx && this.master && this.ctx.state === 'running');
-  }
-
-  public playSwordSlash(heavy = false): void {
-    if (!this.ready() || !this.ctx || !this.master || !this.noiseBuf) return;
-    const now = this.ctx.currentTime;
+  public startAmbience(): void {
+    this.ensureUnlocked();
+    if (!this.ctx || !this.master || this.ambienceNode) return;
+    const buf = this.buffers.get('dungeon_ambience');
+    if (!buf) return;
     const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.Q.value = heavy ? 1.6 : 2.4;
-    bp.frequency.setValueAtTime(heavy ? 950 : 1650, now);
-    bp.frequency.exponentialRampToValueAtTime(heavy ? 240 : 420, now + (heavy ? 0.19 : 0.12));
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(heavy ? 0.32 : 0.22, now + 0.016);
-    g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.21 : 0.13));
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.master);
-    src.start(now);
-    src.stop(now + 0.22);
+    src.buffer = buf;
+    src.loop = true;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0.22;
+    src.connect(gain);
+    gain.connect(this.master);
+    src.start();
+    this.ambienceNode = src;
   }
 
-  public playBowShot(): void {
-    if (!this.ready() || !this.ctx || !this.master) return;
-    const now = this.ctx.currentTime;
+  private playSample(
+    key: SfxKey,
+    opts: { volume?: number; rate?: number; jitter?: number; wet?: boolean } = {},
+  ): void {
+    if (this.muted || !this.ctx || !this.dryBus) return;
+    const buf = this.buffers.get(key);
+    if (!buf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const jitter = opts.jitter ?? 0.08;
+    const baseRate = opts.rate ?? 1.0;
+    src.playbackRate.value = Math.max(0.5, baseRate * (1 + (Math.random() - 0.5) * 2 * jitter));
+
+    const gain = this.ctx.createGain();
+    gain.gain.value = opts.volume ?? 0.6;
+    src.connect(gain);
+    gain.connect(this.dryBus);
+    if (opts.wet !== false && this.reverbBus) {
+      gain.connect(this.reverbBus);
+    }
+    src.start();
+  }
+
+  private playSubThump(freqStart: number, freqEnd: number, duration: number, volume: number): void {
+    if (this.muted || !this.ctx || !this.dryBus) return;
+    const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freqStart, t);
+    osc.frequency.exponentialRampToValueAtTime(freqEnd, t + duration);
+
     const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(115, now + 0.085);
-    g.gain.setValueAtTime(0.22, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    g.gain.setValueAtTime(volume, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+
     osc.connect(g);
-    g.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.1);
+    g.connect(this.dryBus);
+    osc.start(t);
+    osc.stop(t + duration + 0.01);
   }
 
-  public playMagicCast(kind: 'arcane' | 'fire' | 'frost' | 'lightning' = 'arcane'): void {
-    if (!this.ready() || !this.ctx || !this.master) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = kind === 'lightning' ? 'sawtooth' : 'sine';
-    const f0 = kind === 'frost' ? 880 : kind === 'fire' ? 280 : kind === 'lightning' ? 1120 : 540;
-    const f1 = kind === 'frost' ? 1420 : kind === 'fire' ? 110 : kind === 'lightning' ? 320 : 880;
-    osc.frequency.setValueAtTime(f0, now);
-    osc.frequency.exponentialRampToValueAtTime(f1, now + 0.14);
-    g.gain.setValueAtTime(0.16, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    osc.connect(g);
-    g.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.16);
+  public playSwordSwing(step: number, heavy = false): void {
+    this.ensureUnlocked();
+    if (heavy) {
+      this.playSample('swish_heavy', { volume: 0.72, rate: 0.86, jitter: 0.05 });
+      this.playSample('swing2', { volume: 0.38, rate: 0.82, jitter: 0.06 });
+    } else if (step % 2 === 0) {
+      this.playSample('swish1', { volume: 0.58, rate: 1.0, jitter: 0.09 });
+      this.playSample('swing1', { volume: 0.28, rate: 1.08, jitter: 0.08 });
+    } else {
+      this.playSample('swish2', { volume: 0.62, rate: 1.06, jitter: 0.09 });
+    }
   }
 
-  public playHit(crit = false, armored = false): void {
-    if (!this.ready() || !this.ctx || !this.master) return;
-    const now = this.ctx.currentTime;
-    if (now - this.lastHitTs < 0.042) return;
+  public playMeleeHit(opts: { crit?: boolean; armored?: boolean; finisher?: boolean; blocked?: boolean } = {}): void {
+    this.ensureUnlocked();
+    const now = performance.now();
+    if (now - this.lastHitTs < 24) return;
     this.lastHitTs = now;
 
-    // Crunchy low-mid impact thump
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = armored ? 'square' : 'triangle';
-    osc.frequency.setValueAtTime(crit ? 260 : armored ? 210 : 155, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.09);
-    g.gain.setValueAtTime(crit ? 0.34 : 0.22, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    osc.connect(g);
-    g.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.11);
-
-    if (crit || armored) {
-      const ping = this.ctx.createOscillator();
-      const pg = this.ctx.createGain();
-      ping.type = 'sine';
-      ping.frequency.setValueAtTime(crit ? 1280 : 860, now);
-      ping.frequency.exponentialRampToValueAtTime(crit ? 1860 : 520, now + 0.12);
-      pg.gain.setValueAtTime(crit ? 0.16 : 0.09, now);
-      pg.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-      ping.connect(pg);
-      pg.connect(this.master);
-      ping.start(now);
-      ping.stop(now + 0.14);
+    if (opts.blocked) {
+      this.playSample('armor_clang', { volume: 0.72, rate: 1.08, jitter: 0.08 });
+      this.playSubThump(130, 58, 0.09, 0.25);
+      return;
     }
+
+    // Layer 1: Real meaty chop/slice transient
+    const sliceKey: SfxKey = opts.finisher || opts.crit ? 'hit_chop' : Math.random() < 0.5 ? 'hit_slice1' : 'hit_slice2';
+    this.playSample(sliceKey, { volume: opts.crit || opts.finisher ? 0.85 : 0.68, rate: opts.finisher ? 0.86 : 1.0, jitter: 0.1 });
+
+    // Layer 2: Armor clang / chainmail crunch
+    if (opts.armored || opts.crit) {
+      this.playSample(opts.crit ? 'armor_clang' : 'armor_hit', {
+        volume: opts.crit ? 0.55 : 0.48,
+        rate: opts.crit ? 1.15 : 0.96,
+        jitter: 0.09,
+      });
+    }
+
+    // Layer 3: Visceral sub-bass chest thump!
+    this.playSubThump(
+      opts.finisher || opts.crit ? 115 : 92,
+      opts.finisher || opts.crit ? 34 : 42,
+      opts.finisher || opts.crit ? 0.16 : 0.1,
+      opts.finisher || opts.crit ? 0.48 : 0.3,
+    );
+  }
+
+  public playWhirlwindTick(): void {
+    this.ensureUnlocked();
+    this.playSample(Math.random() < 0.5 ? 'swish1' : 'swish2', { volume: 0.42, rate: 1.24, jitter: 0.08 });
+  }
+
+  public playGravePull(): void {
+    this.ensureUnlocked();
+    this.playSample('magic_pull', { volume: 0.78, rate: 0.85, jitter: 0.04 });
+    this.playSubThump(140, 44, 0.32, 0.4);
+  }
+
+  public playChargeLaunch(): void {
+    this.ensureUnlocked();
+    this.playSample('swish_heavy', { volume: 0.7, rate: 0.78, jitter: 0.05 });
+    this.playSample('roll_cloth', { volume: 0.45, rate: 0.9 });
+  }
+
+  public playChargeSlam(): void {
+    this.ensureUnlocked();
+    this.playSample('slam_impact', { volume: 0.92, rate: 0.74, jitter: 0.04 });
+    this.playSample('armor_clang', { volume: 0.55, rate: 0.82, jitter: 0.06 });
+    this.playSubThump(125, 28, 0.28, 0.65);
+  }
+
+  public playColossusActivate(): void {
+    this.ensureUnlocked();
+    this.playSample('colossus_roar', { volume: 0.82, rate: 0.82, jitter: 0.03 });
+    this.playSample('spell_cast', { volume: 0.65, rate: 0.72, jitter: 0.04 });
+    this.playSubThump(95, 26, 0.45, 0.62);
+  }
+
+  public playLightningCrack(): void {
+    if (this.muted || !this.ctx || !this.dryBus) return;
+    this.playSample('steel_draw', { volume: 0.24, rate: 1.8, jitter: 0.15 });
+  }
+
+  public playPotionHeal(): void {
+    this.ensureUnlocked();
+    this.playSample('potion_heal', { volume: 0.78, rate: 1.0, jitter: 0.04 });
+    this.playSample('spell_cast', { volume: 0.35, rate: 1.35, jitter: 0.05 });
+  }
+
+  public playRoll(): void {
+    this.ensureUnlocked();
+    this.playSample('roll_cloth', { volume: 0.68, rate: 1.05, jitter: 0.08 });
+    this.playSample('swish1', { volume: 0.28, rate: 0.72, jitter: 0.06 });
+  }
+
+  public playFootstep(): void {
+    this.playSample(Math.random() < 0.5 ? 'step1' : 'step2', { volume: 0.2, rate: 0.95, jitter: 0.12 });
   }
 
   public playDestructibleBreak(mat: 'wood' | 'pottery' | 'gold'): void {
-    if (!this.ready() || !this.ctx || !this.master || !this.noiseBuf) return;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    const filt = this.ctx.createBiquadFilter();
-    filt.type = 'bandpass';
-    filt.frequency.value = mat === 'pottery' ? 2400 : mat === 'gold' ? 1800 : 620;
-    filt.Q.value = mat === 'pottery' ? 3.2 : 1.5;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.28, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    src.connect(filt);
-    filt.connect(g);
-    g.connect(this.master);
-    src.start(now);
-    src.stop(now + 0.17);
-    if (mat === 'gold') this.playCoinClink();
-  }
-
-  public playCoinClink(): void {
-    if (!this.ready() || !this.ctx || !this.master) return;
-    const now = this.ctx.currentTime;
-    if (now - this.lastCoinTs < 0.06) return;
-    this.lastCoinTs = now;
-    for (const [offset, freq] of [[0, 1760], [0.045, 2349]] as const) {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + offset);
-      g.gain.setValueAtTime(0.11, now + offset);
-      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.14);
-      osc.connect(g);
-      g.connect(this.master);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.15);
+    this.ensureUnlocked();
+    if (mat === 'pottery') {
+      this.playSample('pot_break', { volume: 0.74, rate: 1.12, jitter: 0.1 });
+    } else if (mat === 'gold') {
+      this.playSample('slam_impact', { volume: 0.62, rate: 1.08 });
+      this.playSample('coin1', { volume: 0.68, rate: 1.05 });
+      this.playSample('coin2', { volume: 0.55, rate: 1.18 });
+    } else {
+      this.playSample('hit_chop', { volume: 0.78, rate: 0.88, jitter: 0.1 });
+      this.playSample('slam_impact', { volume: 0.48, rate: 1.15, jitter: 0.08 });
     }
+    this.playSubThump(105, 40, 0.12, 0.34);
   }
 
-  /** Iconic Diablo-2-inspired rarity drop chime! */
-  public playLootDrop(rarity: ItemRarity): void {
-    if (!this.ready() || !this.ctx || !this.master) return;
-    const now = this.ctx.currentTime;
-    const chords: Record<ItemRarity, number[]> = {
-      common: [523.25],
-      magic: [587.33, 880.0],
-      rare: [587.33, 739.99, 1174.66],
-      unique: [440.0, 587.33, 880.0, 1318.5],
-    };
-    const notes = chords[rarity];
-    notes.forEach((f, idx) => {
-      if (!this.ctx || !this.master) return;
-      const t = now + idx * 0.055;
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, t);
-      g.gain.setValueAtTime(0.18, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
-      osc.connect(g);
-      g.connect(this.master);
-      osc.start(t);
-      osc.stop(t + 0.44);
-    });
+  public playEnemyCast(): void {
+    this.playSample('spell_cast', { volume: 0.42, rate: 1.08, jitter: 0.08 });
   }
 
-  public playDash(): void {
-    this.playSwordSlash(false);
-  }
-
-  public playUlt(): void {
-    if (!this.ready() || !this.ctx || !this.master) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(420, now + 0.28);
-    g.gain.setValueAtTime(0.24, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-    osc.connect(g);
-    g.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.36);
-  }
-
-  public playBossRoar(): void {
-    if (!this.ready() || !this.ctx || !this.master) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(125, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.65);
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 340;
-    g.gain.setValueAtTime(0.32, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
-    osc.connect(lp);
-    lp.connect(g);
-    g.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.75);
+  public playClericHeal(): void {
+    this.playSample('spell_cast', { volume: 0.46, rate: 1.42, jitter: 0.05 });
   }
 
   public playPlayerHurt(): void {
-    if (!this.ready() || !this.ctx || !this.master) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(160, now);
-    osc.frequency.exponentialRampToValueAtTime(62, now + 0.14);
-    g.gain.setValueAtTime(0.24, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    osc.connect(g);
-    g.connect(this.master);
-    osc.start(now);
-    osc.stop(now + 0.17);
+    this.ensureUnlocked();
+    this.playSample('armor_hit', { volume: 0.65, rate: 0.85 });
+    this.playSubThump(100, 36, 0.15, 0.42);
+  }
+
+  public playLootDrop(rarity: ItemRarity): void {
+    this.ensureUnlocked();
+    this.playSample('steel_draw', { volume: rarity === 'unique' || rarity === 'rare' ? 0.72 : 0.45, rate: rarity === 'unique' ? 0.86 : 1.08 });
+    this.playSample('coin2', { volume: 0.62, rate: rarity === 'unique' ? 0.92 : 1.1 });
+  }
+
+  public playUiClick(): void {
+    this.ensureUnlocked();
+    this.playSample('ui_click', { volume: 0.55, rate: 1.0, jitter: 0.04, wet: false });
   }
 }
