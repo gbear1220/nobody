@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="ironV" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3a3840"/>
+      <stop offset="45%" stop-color="#1b1a20"/>
+      <stop offset="100%" stop-color="#0b0a0e"/>
+    </linearGradient>
+    <linearGradient id="brassG" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f0d592"/>
+      <stop offset="42%" stop-color="#b58d46"/>
+      <stop offset="80%" stop-color="#6e501f"/>
+      <stop offset="100%" stop-color="#d4b168"/>
+    </linearGradient>
+    <linearGradient id="brassDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8a682e"/>
+      <stop offset="100%" stop-color="#3b2a10"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer forged iron bevel frame with notched gothic corners -->
+  <path d="M16 4 H112 L124 16 V112 L112 124 H16 L4 112 V16 Z"
+        fill="#0d0c11" fill-opacity="0.92" stroke="url(#ironV)" stroke-width="6"/>
+
+  <!-- Carved antique brass gothic double-rail border -->
+  <path d="M17 6 H111 L122 17 V111 L111 122 H17 L6 111 V17 Z"
+        fill="none" stroke="url(#brassG)" stroke-width="2.2"/>
+  <path d="M21 11 H107 L117 21 V107 L107 117 H21 L11 107 V21 Z"
+        fill="none" stroke="url(#brassDark)" stroke-width="1.2"/>
+
+  <!-- 4 Sculpted Gothic Pointed Corner Filigree Caps + Stud Rivets -->
+  <!-- Top-Left -->
+  <g>
+    <path d="M2 2 L24 2 L20 8 L10 10 L8 20 L2 24 Z" fill="url(#brassG)" stroke="#14100a" stroke-width="1.2"/>
+    <path d="M13 13 L26 13 L21 17 L17 17 L17 21 L13 26 Z" fill="#232028" stroke="url(#brassG)" stroke-width="1"/>
+    <circle cx="9.5" cy="9.5" r="2.2" fill="#f7e2aa" stroke="#2a1d0a" stroke-width="0.9"/>
+  </g>
+  <!-- Top-Right -->
+  <g transform="translate(128,0) scale(-1,1)">
+    <path d="M2 2 L24 2 L20 8 L10 10 L8 20 L2 24 Z" fill="url(#brassG)" stroke="#14100a" stroke-width="1.2"/>
+    <path d="M13 13 L26 13 L21 17 L17 17 L17 21 L13 26 Z" fill="#232028" stroke="url(#brassG)" stroke-width="1"/>
+    <circle cx="9.5" cy="9.5" r="2.2" fill="#f7e2aa" stroke="#2a1d0a" stroke-width="0.9"/>
+  </g>
+  <!-- Bottom-Left -->
+  <g transform="translate(0,128) scale(1,-1)">
+    <path d="M2 2 L24 2 L20 8 L10 10 L8 20 L2 24 Z" fill="url(#brassG)" stroke="#14100a" stroke-width="1.2"/>
+    <path d="M13 13 L26 13 L21 17 L17 17 L17 21 L13 26 Z" fill="#232028" stroke="url(#brassG)" stroke-width="1"/>
+    <circle cx="9.5" cy="9.5" r="2.2" fill="#f7e2aa" stroke="#2a1d0a" stroke-width="0.9"/>
+  </g>
+  <!-- Bottom-Right -->
+  <g transform="translate(128,128) scale(-1,-1)">
+    <path d="M2 2 L24 2 L20 8 L10 10 L8 20 L2 24 Z" fill="url(#brassG)" stroke="#14100a" stroke-width="1.2"/>
+    <path d="M13 13 L26 13 L21 17 L17 17 L17 21 L13 26 Z" fill="#232028" stroke="url(#brassG)" stroke-width="1"/>
+    <circle cx="9.5" cy="9.5" r="2.2" fill="#f7e2aa" stroke="#2a1d0a" stroke-width="0.9"/>
+  </g>
+
+  <!-- Center edge gothic iron diamond notches -->
+  <polygon points="64,2 69,7 64,12 59,7" fill="url(#brassG)" stroke="#16120c" stroke-width="0.9"/>
+  <polygon points="64,116 69,121 64,126 59,121" fill="url(#brassG)" stroke="#16120c" stroke-width="0.9"/>
+  <polygon points="2,64 7,59 12,64 7,69" fill="url(#brassG)" stroke="#16120c" stroke-width="0.9"/>
+  <polygon points="116,64 121,59 126,64 121,69" fill="url(#brassG)" stroke="#16120c" stroke-width="0.9"/>
+</svg>

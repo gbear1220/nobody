@@ -295,21 +295,21 @@ export class ArpgGame {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 0.98;
     this.renderer.domElement.className = 'arpg-canvas';
     rootEl.appendChild(this.renderer.domElement);
 
-    // 2. Grimdark Gothic Scene, Cold-Moonlight vs Warm-Torch Contrast
+    // Atmospheric subterranean crypt mist (cool-slate depth fog so dungeon feels velvety & moody, not harsh!)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x090a10);
-    this.scene.fog = new THREE.Fog(0x090a10, 26, 56);
+    this.scene.background = new THREE.Color(0x0c0f17);
+    this.scene.fog = new THREE.Fog(0x0e121c, 18.5, 42);
 
     this.camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.5, 130);
 
-    this.hemiLight = new THREE.HemisphereLight(0x7c96c2, 0x221b26, 1.05);
+    this.hemiLight = new THREE.HemisphereLight(0x6b82ab, 0x16121b, 0.62);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xcde0ff, 1.45);
+    this.sunLight = new THREE.DirectionalLight(0xa3bce6, 0.92);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
     this.sunLight.shadow.camera.near = 2;
@@ -321,8 +321,8 @@ export class ArpgGame {
     this.sunLight.shadow.bias = -0.0004;
     this.scene.add(this.sunLight, this.sunLight.target);
 
-    // Warm Diablo lantern aura centered on our Skeleton Warrior
-    this.heroLight = new THREE.PointLight(0xffb566, 2.9, 14, 1.4);
+    // Warm Diablo lantern aura centered on our Skeleton Warrior (carves warm pool through cool crypt fog!)
+    this.heroLight = new THREE.PointLight(0xffa952, 3.4, 15.5, 1.38);
     this.heroLight.position.set(0, 3.2, 0);
     this.scene.add(this.heroLight);
 
@@ -753,26 +753,32 @@ export class ArpgGame {
       this.cursorValid = true;
     }
 
-    // Crisp hover detection against living human adventurers & clickable destructibles
+    // Precision 3D ray-to-body-center picking (so clicking enemy head, torso, OR feet always locks cleanly!)
     this.hoveredEnemyId = null;
     this.hoveredDestructId = null;
     if (!this.cursorValid) return;
 
-    let bestDist = 1.45;
+    let bestDist = 1.35;
     for (const e of this.enemies) {
       if (e.dead) continue;
-      const d = Math.hypot(e.x - this.cursorWorldX, e.z - this.cursorWorldZ);
-      if (d < e.archetype.radius + 0.85 && d < bestDist) {
+      this.tmpVecA.set(e.x, 0.95 * e.archetype.scale, e.z);
+      const rayDist = Math.sqrt(this.raycaster.ray.distanceSqToPoint(this.tmpVecA));
+      const floorDist = Math.hypot(e.x - this.cursorWorldX, e.z - this.cursorWorldZ);
+      const d = Math.min(rayDist, floorDist);
+      if (d < e.archetype.radius + 0.72 && d < bestDist) {
         bestDist = d;
         this.hoveredEnemyId = e.id;
       }
     }
     if (this.hoveredEnemyId === null) {
-      let bestD = 1.35;
+      let bestD = 1.25;
       for (const d of this.world.destructibles) {
         if (!d.alive) continue;
-        const dist = Math.hypot(d.x - this.cursorWorldX, d.z - this.cursorWorldZ);
-        if (dist < d.radius + 0.72 && dist < bestD) {
+        this.tmpVecA.set(d.x, 0.55, d.z);
+        const rayDist = Math.sqrt(this.raycaster.ray.distanceSqToPoint(this.tmpVecA));
+        const floorDist = Math.hypot(d.x - this.cursorWorldX, d.z - this.cursorWorldZ);
+        const dist = Math.min(rayDist, floorDist);
+        if (dist < d.radius + 0.65 && dist < bestD) {
           bestD = dist;
           this.hoveredDestructId = d.id;
         }
@@ -984,15 +990,15 @@ export class ArpgGame {
     this.comboStep = (this.comboStep + 1) % 3;
     this.comboResetTimer = 1.65;
 
-    // Verified high-velocity KayKit 1H sword combo (trimmed dead startup + full sweeping follow-through!)
+    // Verified high-velocity KayKit 1H sword combo (trimmed dead startup + DEVASTATING 3rd-hit Finisher!)
     //   Step 0: Horizontal Cleave (peak @ 0.30s in 1.367s clip, 19.4 rad/s)
     //   Step 1: Heavy Overhead Chop (peak @ 0.633s in 1.067s clip, 17.9 rad/s)
-    //   Step 2: Leaping Slam Finisher (peak @ 0.733s in 1.333s clip, 19.5 rad/s)
+    //   Step 2: Crushing Jump-Slam Finisher (peak @ 0.733s in 1.333s clip, 19.5 rad/s + ground slam!)
     const clip: AnimKey = step === 0 ? 'slash_horiz' : step === 1 ? 'chop_1h' : 'chop_jump';
-    const startTime = step === 0 ? 0.08 : step === 1 ? 0.22 : 0.18;
-    const animSpeed = (step === 0 ? 1.52 : step === 1 ? 1.48 : 1.42) * speedMult;
-    const impactTime = (step === 0 ? 0.16 : step === 1 ? 0.28 : 0.39) / speedMult;
-    const totalTime = (step === 0 ? 0.58 : step === 1 ? 0.56 : 0.74) / speedMult;
+    const startTime = step === 0 ? 0.08 : step === 1 ? 0.22 : 0.14;
+    const animSpeed = (step === 0 ? 1.52 : step === 1 ? 1.48 : 1.32) * speedMult;
+    const impactTime = (step === 0 ? 0.16 : step === 1 ? 0.28 : 0.44) / speedMult;
+    const totalTime = (step === 0 ? 0.56 : step === 1 ? 0.56 : 0.82) / speedMult;
 
     this.heroFacing = facing;
     this.heroActor.play(clip, { loop: false, fade: 0.06, speed: animSpeed, startTime, force: true });
@@ -1006,7 +1012,7 @@ export class ArpgGame {
       totalTime,
       impactFired: false,
       facing,
-      lungeSpeed: step === 2 ? 3.2 : 1.85,
+      lungeSpeed: step === 2 ? 3.8 : 1.9,
       targetEnemyId,
       targetDestructId,
     };
@@ -1016,13 +1022,20 @@ export class ArpgGame {
 
   private resolveMeleeImpact(): void {
     const isFinisher = this.swing.step === 2;
-    const range = this.getEffectiveRange() + (isFinisher ? 0.45 : 0);
-    const arcHalf = isFinisher ? 1.35 : 1.15;
+    const range = this.getEffectiveRange() + (isFinisher ? 0.85 : 0);
+    const arcHalf = isFinisher ? 1.65 : 1.2;
     const fx = Math.sin(this.swing.facing);
     const fz = Math.cos(this.swing.facing);
     const elemColor = this.weaponElementColor();
 
-    this.vfx.emitSlashBurst(this.heroX, this.heroZ, this.swing.facing, elemColor, isFinisher ? 3.8 : 3.0);
+    this.vfx.emitSlashBurst(this.heroX, this.heroZ, this.swing.facing, elemColor, isFinisher ? 4.4 : 3.1);
+    if (isFinisher) {
+      // Heavy crushing ground slam VFX & thunderous low-end audio even on open air!
+      const slamX = this.heroX + fx * 1.55;
+      const slamZ = this.heroZ + fz * 1.55;
+      this.vfx.emitChargeSlam(slamX, slamZ, 2.55);
+      this.audio.playChargeSlam();
+    }
 
     let hitAny = false;
     let hadCrit = false;
@@ -1039,14 +1052,15 @@ export class ArpgGame {
       const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
       if (!isExplicit && dot < Math.cos(arcHalf) && dist > 1.2) continue;
 
-      const isCrit = Math.random() < this.heroWeapon.critChance;
-      const dmg = Math.round(this.getEffectiveDamage() * (isFinisher ? 1.55 : 1.0) * (isCrit ? 1.75 : 1.0));
+      const critChance = this.heroWeapon.critChance + (isFinisher ? 0.16 : 0);
+      const isCrit = Math.random() < critChance;
+      const dmg = Math.round(this.getEffectiveDamage() * (isFinisher ? 2.05 : 1.0) * (isCrit ? 1.75 : 1.0));
       this.damageEnemy(e, dmg, {
-        crit: isCrit,
+        crit: isCrit || isFinisher,
         finisher: isFinisher,
-        knockback: isFinisher ? 9.5 : 5.2,
-        stagger: isFinisher ? 0.42 : 0.25,
-        color: elemColor,
+        knockback: isFinisher ? 12.5 : 5.2,
+        stagger: isFinisher ? 0.54 : 0.25,
+        color: isFinisher ? 0xffb84d : elemColor,
       });
       hitAny = true;
       if (isCrit) hadCrit = true;
@@ -1058,22 +1072,25 @@ export class ArpgGame {
       const dx = d.x - this.heroX;
       const dz = d.z - this.heroZ;
       const dist = Math.hypot(dx, dz);
-      if (dist > range + d.radius + 0.25) continue;
+      if (dist > range + d.radius + 0.35) continue;
       const isExplicit = d.id === this.swing.targetDestructId;
       const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
       if (!isExplicit && dot < Math.cos(arcHalf) && dist > 1.1) continue;
 
-      this.hitDestructible(d, Math.round(this.getEffectiveDamage() * (isFinisher ? 1.4 : 1.0)));
+      this.hitDestructible(d, Math.round(this.getEffectiveDamage() * (isFinisher ? 2.0 : 1.0)));
       hitAny = true;
     }
 
-    if (hitAny) {
-      // Selective Hit-Stop & Directional Camera Punch!
-      this.heroHitstopTimer = isFinisher || hadCrit ? 0.068 : 0.038;
-      this.addCameraPunch(fx * (isFinisher ? 0.48 : 0.28), fz * (isFinisher ? 0.48 : 0.28), isFinisher || hadCrit ? 0.44 : 0.24);
-      if (isFinisher) {
-        this.vfx.emitNova(this.heroX + fx * 1.4, this.heroZ + fz * 1.4, 2.3, elemColor, 0xfff0c0);
+    if (hitAny || isFinisher) {
+      // Selective Hit-Stop & Heavy Directional Camera Punch!
+      if (hitAny) {
+        this.heroHitstopTimer = isFinisher ? 0.085 : hadCrit ? 0.06 : 0.038;
       }
+      this.addCameraPunch(
+        fx * (isFinisher ? 0.68 : 0.28),
+        fz * (isFinisher ? 0.68 : 0.28),
+        isFinisher ? 0.62 : hadCrit ? 0.42 : 0.24,
+      );
     }
   }
 
@@ -1693,7 +1710,7 @@ export class ArpgGame {
       return;
     }
 
-    // 3. Active Q / RMB Channeling: 뼈 휠윈드 (Zero-Lag Instant Cancel out of Basic Attack!)
+    // 3. Active Q / RMB Channeling: 폭풍 뼈 휠윈드 (Blazing High-Speed Storm Cyclone!)
     const wantWhirlwind = this.qKeyDown || this.rmbDown;
     if (wantWhirlwind && this.swing.active) {
       this.swing.active = false;
@@ -1701,10 +1718,11 @@ export class ArpgGame {
     }
     this.isChannelingWhirlwind = wantWhirlwind;
     if (wantWhirlwind) {
-      this.heroActor.play('spin', { loop: true, fade: 0.07, speed: 1.75 });
-      this.heroFacing += dt * 11.5;
+      this.heroActor.play('spin', { loop: true, fade: 0.05, speed: 2.8 });
+      // Roaring cyclone rotation (~4.8 full revolutions per second!)
+      this.heroFacing += dt * 30.0;
 
-      // Move smoothly while channeling (72% speed toward WASD/joystick or cursor!)
+      // Aggressive gliding speed (92%) toward cursor or arrow/touch stick while spinning!
       const move = this.getWorldMoveInput();
       let mx = 0;
       let mz = 0;
@@ -1715,15 +1733,15 @@ export class ArpgGame {
         const dx = this.cursorWorldX - this.heroX;
         const dz = this.cursorWorldZ - this.heroZ;
         const d = Math.hypot(dx, dz);
-        if (d > 0.65) {
+        if (d > 0.55) {
           mx = dx / d;
           mz = dz / d;
         }
       }
       if (mx !== 0 || mz !== 0) {
         const next = resolveMapCollision(
-          this.heroX + mx * moveSpeed * 0.72 * dt,
-          this.heroZ + mz * moveSpeed * 0.72 * dt,
+          this.heroX + mx * moveSpeed * 0.92 * dt,
+          this.heroZ + mz * moveSpeed * 0.92 * dt,
           HERO_BASE_STATS.radius,
           this.world.map,
         );
@@ -1731,24 +1749,28 @@ export class ArpgGame {
         this.heroZ = next.z;
       }
 
-      // Live 3D swept blade ribbon during Whirlwind!
+      // Live high-speed 3D swept blade ribbon + storm vortex layers!
       if (this.heroActor.getWeaponWorldSegment(this.tmpVecA, this.tmpVecB)) {
+        // Extend trail tip slightly outward so storm cyclone arc looks fierce & wide!
+        this.tmpVecB.sub(this.tmpVecA).multiplyScalar(1.32).add(this.tmpVecA);
         this.vfx.pushBladeTrail(this.tmpVecA, this.tmpVecB, this.weaponElementColor());
       }
+      if ((this.frameCounter % 3) === 0) {
+        this.vfx.emitWhirlwindStorm(this.heroX, this.heroZ, this.heroFacing, this.weaponElementColor());
+      }
 
-      // Deliberately humble damage at Rank 1 (36% per tick), scaling nicely as Q is upgraded!
+      // Rapid storm hit cadence (0.13s ticks! Low rank damage stays balanced while feeling like a furious storm!)
       this.whirlwindTickTimer -= dt;
       if (this.whirlwindTickTimer <= 0) {
         const rank = this.skillRanks.Q;
-        this.whirlwindTickTimer = Math.max(0.18, 0.28 - (rank - 1) * 0.02);
-        const tickDmg = Math.max(4, Math.round(this.getEffectiveDamage() * (0.34 + (rank - 1) * 0.14)));
-        const spinRange = this.getEffectiveRange() + 0.55;
+        this.whirlwindTickTimer = Math.max(0.095, 0.135 - (rank - 1) * 0.01);
+        const tickDmg = Math.max(3, Math.round(this.getEffectiveDamage() * (0.2 + (rank - 1) * 0.09)));
+        const spinRange = this.getEffectiveRange() + 0.72;
         this.audio.playWhirlwindTick();
-        this.vfx.emitSlashBurst(this.heroX, this.heroZ, this.heroFacing, this.weaponElementColor(), 3.2);
 
         for (const e of this.enemies) {
           if (!e.dead && Math.hypot(e.x - this.heroX, e.z - this.heroZ) <= spinRange + e.archetype.radius) {
-            this.damageEnemy(e, tickDmg, { crit: false, knockback: 2.2, stagger: 0.12, color: this.weaponElementColor() });
+            this.damageEnemy(e, tickDmg, { crit: false, knockback: 2.0, stagger: 0.1, color: this.weaponElementColor() });
           }
         }
         for (const d of this.world.destructibles) {
@@ -1767,7 +1789,7 @@ export class ArpgGame {
     // 4. Active Frame-Synced 3-Hit Melee Swing!
     if (this.swing.active) {
       this.swing.elapsed += dt;
-      // Micro forward lunge during windup into impact so strikes feel rooted & weighty!
+      // Micro forward lunge + leaping vertical arc on 3rd-hit slam finisher!
       if (this.swing.elapsed < this.swing.impactTime + 0.06) {
         const next = resolveMapCollision(
           this.heroX + Math.sin(this.swing.facing) * this.swing.lungeSpeed * dt,
@@ -1777,6 +1799,19 @@ export class ArpgGame {
         );
         this.heroX = next.x;
         this.heroZ = next.z;
+      }
+      if (this.swing.step === 2) {
+        const p = Math.min(1, this.swing.elapsed / Math.max(0.05, this.swing.impactTime));
+        const hop = p < 1 ? Math.sin(p * Math.PI) * 0.42 : 0;
+        const slamSquash =
+          this.swing.elapsed >= this.swing.impactTime && this.swing.elapsed < this.swing.impactTime + 0.14
+            ? Math.sin(((this.swing.elapsed - this.swing.impactTime) / 0.14) * Math.PI) * 0.18
+            : 0;
+        this.heroActor.rollPivot.position.y = 0.72 + hop - slamSquash * 0.3;
+        this.heroActor.rollPivot.scale.set(1 + slamSquash * 0.65, 1 - slamSquash, 1 + slamSquash * 0.65);
+      }
+      if (this.swing.elapsed >= this.swing.totalTime) {
+        this.heroActor.setRollPose(null);
       }
 
       // Stream live 3D Swept Sword Ribbon across active swing window!
@@ -1836,6 +1871,10 @@ export class ArpgGame {
           if (dist <= engageDist) {
             if (this.attackCooldown <= 0) {
               this.beginMeleeSwing(Math.atan2(dx, dz), target.id, null);
+              this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+              this.heroActor.root.rotation.y = this.heroFacing;
+              this.heroActor.update(dt);
+              return;
             } else {
               this.heroFacing = Math.atan2(dx, dz);
             }
@@ -1866,6 +1905,10 @@ export class ArpgGame {
           if (dist <= this.getEffectiveRange() + d.radius - 0.15) {
             if (this.attackCooldown <= 0) {
               this.beginMeleeSwing(Math.atan2(dx, dz), null, d.id);
+              this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+              this.heroActor.root.rotation.y = this.heroFacing;
+              this.heroActor.update(dt);
+              return;
             } else {
               this.heroFacing = Math.atan2(dx, dz);
             }
@@ -1919,7 +1962,7 @@ export class ArpgGame {
         this.audio.playFootstep();
       }
       this.heroActor.play('run', { loop: true, fade: 0.12, speed: 0.92 * speedMult });
-    } else if (this.heroActor.currentAnim !== 'awaken' || this.elapsed > 1.3) {
+    } else if (!this.swing.active && (this.heroActor.currentAnim !== 'awaken' || this.elapsed > 1.3)) {
       this.heroActor.play('idle', { loop: true, fade: 0.14 });
     }
 

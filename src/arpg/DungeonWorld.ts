@@ -15,6 +15,14 @@ interface TorchFlame {
   baseScale: number;
 }
 
+interface MistPatch {
+  mesh: THREE.Mesh;
+  baseX: number;
+  baseZ: number;
+  speed: number;
+  phase: number;
+}
+
 const MAX_TORCH_LIGHTS = 5;
 
 /**
@@ -30,6 +38,7 @@ export class DungeonWorld {
   private readonly root = new THREE.Group();
   private readonly torchLights: THREE.PointLight[] = [];
   private readonly torchFlames: TorchFlame[] = [];
+  private readonly mistPatches: MistPatch[] = [];
   private readonly dustPoints: THREE.Points;
 
   public map!: CatacombMap;
@@ -37,6 +46,7 @@ export class DungeonWorld {
   public readonly floorClickPlane: THREE.Mesh;
 
   private flameTexture: THREE.CanvasTexture;
+  private mistTexture: THREE.CanvasTexture;
   private time = 0;
 
   constructor(scene: THREE.Scene) {
@@ -44,6 +54,7 @@ export class DungeonWorld {
     scene.add(this.root);
 
     this.flameTexture = this.createFlameTexture();
+    this.mistTexture = this.createMistTexture();
 
     // Invisible mathematical ground plane at y=0 strictly for instant 0-cost mouse click raycasting!
     this.floorClickPlane = new THREE.Mesh(
@@ -82,6 +93,31 @@ export class DungeonWorld {
     });
     this.dustPoints = new THREE.Points(dustGeo, dustMat);
     scene.add(this.dustPoints);
+  }
+
+  private createMistTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, 256, 256);
+    const blobs = [
+      [128, 128, 120, 0.34],
+      [96, 118, 78, 0.24],
+      [158, 138, 84, 0.24],
+      [120, 152, 72, 0.2],
+    ];
+    for (const [bx, by, br, alpha] of blobs) {
+      const g = ctx.createRadialGradient(bx, by, 4, bx, by, br);
+      g.addColorStop(0, `rgba(148, 174, 212, ${alpha})`);
+      g.addColorStop(0.55, `rgba(110, 132, 168, ${(alpha * 0.45).toFixed(2)})`);
+      g.addColorStop(1, 'rgba(65, 80, 110, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
   }
 
   private createFlameTexture(): THREE.CanvasTexture {
@@ -251,6 +287,32 @@ export class DungeonWorld {
         baseScale,
       });
     }
+
+    // 5. Drifting Low-Lying Subterranean Ground Mist Patches (creates rich atmospheric crypt air!)
+    const mistGeo = new THREE.PlaneGeometry(11.5, 11.5);
+    mistGeo.rotateX(-Math.PI / 2);
+    const mistMat = new THREE.MeshBasicMaterial({
+      map: this.mistTexture,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    for (let i = 0; i < map.floors.length; i += 6) {
+      const f = map.floors[i];
+      const m = new THREE.Mesh(mistGeo, mistMat);
+      const y = 0.22 + (i % 3) * 0.22;
+      m.position.set(f.x, y, f.z);
+      m.rotation.y = (i * 1.7) % (Math.PI * 2);
+      this.root.add(m);
+      this.mistPatches.push({
+        mesh: m,
+        baseX: f.x,
+        baseZ: f.z,
+        speed: 0.18 + (i % 4) * 0.06,
+        phase: i * 0.9,
+      });
+    }
   }
 
   public update(dt: number, heroX: number, heroZ: number): void {
@@ -299,7 +361,14 @@ export class DungeonWorld {
       }
     }
 
-    // 4. Slow rising ambient crypt dust motes
+    // 4. Slow drifting ground mist patches + rising ambient crypt dust motes
+    for (let i = 0; i < this.mistPatches.length; i++) {
+      const mp = this.mistPatches[i];
+      mp.mesh.position.x = mp.baseX + Math.sin(this.time * mp.speed + mp.phase) * 1.4;
+      mp.mesh.position.z = mp.baseZ + Math.cos(this.time * mp.speed * 0.8 + mp.phase) * 1.2;
+      mp.mesh.rotation.y += dt * 0.04;
+    }
+
     const attr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < attr.count; i++) {
       let y = attr.getY(i) + dt * 0.24;
@@ -315,5 +384,6 @@ export class DungeonWorld {
     }
     this.destructibles = [];
     this.torchFlames.length = 0;
+    this.mistPatches.length = 0;
   }
 }

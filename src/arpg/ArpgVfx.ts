@@ -355,6 +355,48 @@ export class ArpgVfx {
     }
   }
 
+  public emitWhirlwindStorm(x: number, z: number, facing: number, color: number): void {
+    // Roaring multi-layered storm vortex + spinning blade arcs + kicked-up floor wind ring!
+    this.spawnSprite({
+      tile: VFX_TILE.TWIRL_01,
+      x,
+      y: 0.92,
+      z,
+      color,
+      startScale: 3.1,
+      endScale: 4.5,
+      life: 0.14,
+      flat: true,
+      rotY: -facing,
+      spin: 22.0,
+    });
+    this.spawnSprite({
+      tile: VFX_TILE.SLASH_02,
+      x: x + Math.sin(facing) * 0.55,
+      y: 1.05,
+      z: z + Math.cos(facing) * 0.55,
+      color: 0xffe49c,
+      startScale: 2.9,
+      endScale: 3.9,
+      life: 0.12,
+      flat: true,
+      rotY: -facing + Math.PI * 0.5,
+      spin: 18.0,
+    });
+    this.spawnSprite({
+      tile: VFX_TILE.CIRCLE_05,
+      x,
+      y: 0.25,
+      z,
+      color: 0xd8a866,
+      startScale: 2.4,
+      endScale: 3.8,
+      life: 0.16,
+      flat: true,
+      spin: -15.0,
+    });
+  }
+
   public emitSlashBurst(x: number, z: number, facing: number, color: number, scale = 3.1): void {
     const ox = Math.sin(facing) * 1.15;
     const oz = Math.cos(facing) * 1.15;

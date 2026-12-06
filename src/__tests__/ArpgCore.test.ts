@@ -117,6 +117,7 @@ describe('NOBODY — Single-Class Melee Warrior Vertical Slice', () => {
     for (const uiFile of [
       'ui/orb-border.png',
       'ui/slot-border.png',
+      'ui/gothic-frame.svg',
       'ui/iron-plate.jpg',
       'ui/stone-surface.jpg',
       'ui/icon-lmb.png',
