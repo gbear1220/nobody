@@ -422,8 +422,13 @@ export class ArpgAssetBank {
         next.clampWhenFinished = !loop;
         next.timeScale = speed;
         next.enabled = true;
-        if (this.currentAction && this.currentAction !== next && fade > 0) {
-          next.crossFadeFrom(this.currentAction, fade, false);
+        next.setEffectiveWeight(1);
+        if (this.currentAction && this.currentAction !== next) {
+          if (fade > 0) {
+            next.crossFadeFrom(this.currentAction, fade, false);
+          } else {
+            mixer.stopAllAction();
+          }
         }
         next.play();
         this.currentAnim = key;

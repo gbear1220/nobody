@@ -6,7 +6,6 @@ import { ArpgAudio } from './ArpgAudio';
 import { ArpgVfx, VFX_TILE, type LootBeamHandle } from './ArpgVfx';
 import { ArpgAssetBank, type SpawnedActor } from './CharacterRig';
 import {
-  buildCatacombMap,
   cellToWorld,
   isCellWalkable,
   MAP_COLS,
@@ -17,6 +16,8 @@ import {
   type CatacombMap,
   type RoomCode,
 } from './DungeonMap';
+import { getStageDef, STAGE_CATALOG, type StageLightingSpec } from './StageCatalog';
+import { buildStageMap } from './WorldGenerator';
 import { DungeonWorld, type ActiveDestructible } from './DungeonWorld';
 import { WhirlwindCyclone3D, type WhirlwindMutationVisuals } from './WhirlwindCyclone3D';
 import {
@@ -146,8 +147,29 @@ type InspectKey = 'hp' | 'ww' | 'd' | 'f' | `ess:${number}` | null;
 type ClickTarget =
   | { kind: 'destruct'; id: number }
   | { kind: 'essence'; id: number }
+  | { kind: 'portal'; id: string }
   | { kind: 'point'; x: number; z: number }
   | null;
+
+interface CheckpointSave {
+  version: 1;
+  worldSeed: number;
+  stageId: string;
+  areaLabel: string;
+  x: number;
+  z: number;
+  heroLevel: number;
+  heroXp: number;
+  nextLevelXp: number;
+  heroGold: number;
+  essenceSockets: EssenceSocketState[];
+  familyKills: Record<DnaFamily, number>;
+  visitedStageIds: string[];
+  clearedBossStageIds: string[];
+  savedAt: number;
+}
+
+const CHECKPOINT_STORAGE_KEY = 'nobody_arpg_checkpoint_v1';
 
 const MUTE_ICON_ON = `<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>`;
 const MUTE_ICON_OFF = `<svg viewBox="0 0 24 24"><path d="M16.5 12a4.5 4.5 0 0 0-2.5-4v2.2l2.4 2.4c.1-.2.1-.4.1-.6zM19 12c0 .9-.2 1.8-.5 2.6l1.5 1.5A8.8 8.8 0 0 0 21 12c0-4.3-3-7.9-7-8.8v2.1c2.9.9 5 3.5 5 6.7zM4.3 3L3 4.3 7.7 9H3v6h4l5 5v-6.7l4.2 4.2c-.7.5-1.4.9-2.2 1.2v2.1a8.8 8.8 0 0 0 3.7-1.8l2 2 1.3-1.3L4.3 3zM12 4L9.9 6.1 12 8.2V4z"/></svg>`;
@@ -265,15 +287,26 @@ export class ArpgGame {
   private viewW = 1280;
   private viewH = 800;
 
+  // Multi-Stage World Progression & Minimap-Label Auto-Save Checkpoints
+  private worldSeed = 2026;
+  private currentStageId = 'field_01';
+  private visitedStages = new Set<string>(['field_01']);
+  private clearedBossStages = new Set<string>();
+  private isLoadingStage = false;
+  private portalGraceTimer = 0;
+  private portalDwellTimer = 0;
+  private hoveredPortalId: string | null = null;
+  private lastLockedToastTs = 0;
+
   // Entities & 2-Tier Fog-of-War Grid (0 = pitch-black unexplored, 1 = dim explored memory, 2 = active LOS)
   private enemies: ActiveEnemy[] = [];
   private projectiles: EnemyProjectile[] = [];
   private heroProjectiles: HeroProjectile[] = [];
   private essences: DroppedEssence[] = [];
   private nextEntityId = 1;
-  private readonly fogGrid = new Uint8Array(MAP_ROWS * MAP_COLS);
+  private fogGrid = new Uint8Array(MAP_ROWS * MAP_COLS);
   private frameCounter = 0;
-  private lastRoomName = '지하묘역 초입';
+  private lastRoomName = '저주받은 황야';
 
   private readonly enemyShotGeo = new THREE.ConeGeometry(0.1, 0.72, 6);
   private readonly boneDaggerGeo = new THREE.ConeGeometry(0.11, 0.78, 5);
@@ -283,8 +316,12 @@ export class ArpgGame {
   private uiEl!: HTMLElement;
   private loadingEl!: HTMLElement;
   private titleEl!: HTMLElement;
+  private titleResumeBtn!: HTMLButtonElement;
+  private titleNewBtn!: HTMLButtonElement;
   private hudEl!: HTMLElement;
   private roomTitleEl!: HTMLElement;
+  private autoSaveToastEl!: HTMLElement;
+  private autoSaveToastTimer = 0;
   private heroCardBtn!: HTMLButtonElement;
   private heroNameEl!: HTMLElement;
   private heroLevelEl!: HTMLElement;
@@ -412,12 +449,34 @@ export class ArpgGame {
 
   private async boot(): Promise<void> {
     await this.assets.preloadCore();
-    const map = buildCatacombMap(2026);
+    const saved = this.readSavedCheckpoint();
+    this.worldSeed = saved?.worldSeed ?? 2026;
+    const previewStageId = saved?.stageId ?? 'field_01';
+    const map = buildStageMap(previewStageId, this.worldSeed);
     await this.world.loadMap(map);
+    this.applyStageLighting(map.lighting);
     this.spawnTitleDiorama(map);
+    this.refreshTitleScreenButtons();
     this.loadingEl.hidden = true;
     this.titleEl.hidden = false;
     this.mode = 'title';
+  }
+
+  private applyStageLighting(lighting: StageLightingSpec): void {
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.setHex(lighting.bgHex);
+    }
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.setHex(lighting.fogHex);
+      this.scene.fog.near = lighting.fogNear;
+      this.scene.fog.far = lighting.fogFar;
+    }
+    this.hemiLight.color.setHex(lighting.hemiSky);
+    this.hemiLight.groundColor.setHex(lighting.hemiGround);
+    this.hemiLight.intensity = lighting.hemiIntensity;
+    this.sunLight.color.setHex(lighting.sunColor);
+    this.sunLight.intensity = lighting.sunIntensity;
+    this.heroLight.color.setHex(lighting.heroLightColor);
   }
 
   private spawnTitleDiorama(map: CatacombMap): void {
@@ -503,7 +562,8 @@ export class ArpgGame {
             <span><b>F</b> 360° 구르기</span>
             <span><b>아이콘 클릭</b> 스킬·정수 상세 수치 확인</span>
           </div>
-          <button type="button" class="play-cta" id="arpg-start-btn">지하묘역 각성</button>
+          <button type="button" class="play-cta" id="arpg-start-btn">원정 시작</button>
+          <button type="button" class="secondary-cta" id="arpg-new-run-btn" hidden>새 원정 시작 (새 맵 시드)</button>
         </div>
       </section>
 
@@ -533,7 +593,8 @@ export class ArpgGame {
         </div>
 
         <div class="hud-tr">
-          <div class="minimap-room soul-panel" id="arpg-room-title">지하묘역 초입</div>
+          <button type="button" class="minimap-room soul-panel" id="arpg-room-title" title="세계 지도 · 구역 이동">저주받은 황야</button>
+          <div class="autosave-toast" id="arpg-autosave-toast">자동 저장됨</div>
           <div class="minimap-compass">
             <canvas class="minimap" id="arpg-minimap" width="104" height="104" aria-label="던전 지도"></canvas>
             <span class="compass-pip cp-t"></span>
@@ -599,8 +660,11 @@ export class ArpgGame {
 
     this.loadingEl = this.uiEl.querySelector('#arpg-loading')!;
     this.titleEl = this.uiEl.querySelector('#arpg-title')!;
+    this.titleResumeBtn = this.uiEl.querySelector('#arpg-start-btn')!;
+    this.titleNewBtn = this.uiEl.querySelector('#arpg-new-run-btn')!;
     this.hudEl = this.uiEl.querySelector('#arpg-hud')!;
     this.roomTitleEl = this.uiEl.querySelector('#arpg-room-title')!;
+    this.autoSaveToastEl = this.uiEl.querySelector('#arpg-autosave-toast')!;
     this.heroCardBtn = this.uiEl.querySelector('#arpg-hero-card')!;
     this.heroNameEl = this.uiEl.querySelector('#arpg-hero-name')!;
     this.heroLevelEl = this.uiEl.querySelector('#arpg-hero-level')!;
@@ -716,10 +780,30 @@ export class ArpgGame {
     this.inspectPopupEl.addEventListener('mousedown', (e) => e.stopPropagation());
     this.inspectPopupEl.addEventListener('click', (e) => e.stopPropagation());
 
-    this.uiEl.querySelector('#arpg-start-btn')!.addEventListener('click', () => {
+    this.titleResumeBtn.addEventListener('click', () => {
       this.audio.ensureUnlocked();
       this.audio.playUiClick();
-      void this.startNewRun();
+      const saved = this.readSavedCheckpoint();
+      if (saved) {
+        void this.respawnFromCheckpoint();
+      } else {
+        void this.startNewRun(true);
+      }
+    });
+
+    this.titleNewBtn.addEventListener('click', () => {
+      this.audio.ensureUnlocked();
+      this.audio.playUiClick();
+      this.clearSavedCheckpoint();
+      void this.startNewRun(true);
+    });
+
+    this.roomTitleEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.mode !== 'play') return;
+      this.audio.ensureUnlocked();
+      this.audio.playUiClick();
+      this.openWorldMapModal();
     });
 
     this.muteBtnEl.addEventListener('click', () => {
@@ -729,7 +813,7 @@ export class ArpgGame {
 
     this.uiEl.querySelector('#arpg-reset-btn')!.addEventListener('click', () => {
       this.audio.playUiClick();
-      void this.startNewRun();
+      this.openResetChoiceModal();
     });
   }
 
@@ -810,6 +894,10 @@ export class ArpgGame {
         if (e.code === 'Digit1' && this.pendingModalChoices[0]) this.pendingModalChoices[0]();
         else if (e.code === 'Digit2' && this.pendingModalChoices[1]) this.pendingModalChoices[1]();
         else if (e.code === 'Digit3' && this.pendingModalChoices[2]) this.pendingModalChoices[2]();
+        else if (e.code === 'Escape' && this.pendingModalChoices.length === 0) {
+          this.modalEl.hidden = true;
+          this.mode = 'play';
+        }
         return;
       }
       if (this.mode !== 'play') return;
@@ -855,7 +943,20 @@ export class ArpgGame {
 
     this.hoveredEnemyId = null;
     this.hoveredDestructId = null;
+    this.hoveredPortalId = null;
     if (!this.cursorValid) return;
+
+    // Hovering portals (clickable to enter next/prev floor!)
+    if (this.world.map?.portals) {
+      let bestP = 2.4;
+      for (const p of this.world.map.portals) {
+        const d = Math.hypot(p.x - this.cursorWorldX, p.z - this.cursorWorldZ);
+        if (d < p.radius + 0.5 && d < bestP) {
+          bestP = d;
+          this.hoveredPortalId = p.id;
+        }
+      }
+    }
 
     // Hovering destructible objects (clickable for single 1-hit chop!)
     let bestD = 1.25;
@@ -895,6 +996,12 @@ export class ArpgGame {
       return;
     }
 
+    // 1b. Clicking a portal -> walk to the portal and enter!
+    if (this.hoveredPortalId !== null) {
+      this.clickTarget = { kind: 'portal', id: this.hoveredPortalId };
+      return;
+    }
+
     // 2. Clicking a dropped DNA Essence Crystal -> walk over & absorb!
     for (const es of this.essences) {
       if (Math.hypot(es.x - this.cursorWorldX, es.z - this.cursorWorldZ) < 1.35) {
@@ -923,134 +1030,344 @@ export class ArpgGame {
   }
 
   // =========================================================================
-  // Run Initialization & Handcrafted Human Adventurer Party Spawning
+  // Multi-Stage Run Management, Auto-Save Checkpoints & Diablo 2 World Map
   // =========================================================================
-  private async startNewRun(): Promise<void> {
-    this.clearEntities();
-    this.titleEl.hidden = true;
-    this.modalEl.hidden = true;
-    this.hudEl.hidden = false;
-    this.audio.startAmbience();
-
-    const map = buildCatacombMap(2026);
-    await this.world.loadMap(map);
-
-    // Permanent Viking-Helmet + Armor + Dual-Axe Skeleton Warrior!
-    this.heroActor = this.assets.spawnActor({
-      model: 'Skeleton_Warrior',
-      paletteId: 'skel_warrior',
-      scale: 1.0,
-      eyeGlowHex: 0xff6230,
-      rightWeapon: HERO_DUAL_AXE_LOADOUT.rightAsset,
-      leftWeapon: HERO_DUAL_AXE_LOADOUT.leftAsset,
-      castShadow: true,
-      uniqueMaterial: true,
-    });
-    this.heroX = map.spawnPoint.x;
-    this.heroZ = map.spawnPoint.z;
-    this.heroFacing = Math.PI * 0.75;
-    this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
-    this.heroActor.root.rotation.y = this.heroFacing;
-    // Start immediately standing ready in idle pose (NO lying-down awaken motion!)
-    this.heroActor.play('idle', { loop: true, fade: 0 });
-    this.scene.add(this.heroActor.root);
-
-    this.heroMaxHp = HERO_BASE_STATS.maxHp;
-    this.heroHp = this.heroMaxHp;
-    this.heroLevel = 1;
-    this.heroXp = 0;
-    this.nextLevelXp = 70;
-    this.heroGold = 0;
-    this.defeatedParties.clear();
-    this.fogGrid.fill(0);
-
-    this.essenceSockets = [];
-    this.familyKills = { melee: 0, ranged: 0, magic: 0 };
-    this.pendingModalChoices = [];
-
-    this.potionCd = 0;
-    this.rollCd = 0;
-    this.destructChop.active = false;
-    this.rollState.active = false;
-    this.isChannelingWhirlwind = false;
-    this.rmbDown = false;
-    this.qKeyDown = false;
-    this.lmbDown = false;
-    this.whirlwindTickCount = 0;
-    this.clickTarget = null;
-    this.hurtGrace = 0;
-    this.elapsed = 0;
-
-    // Spawn all 5 Handcrafted Human Adventurer Parties
-    for (const party of map.parties) {
-      for (const m of party.members) {
-        const arch = ENEMY_ARCHETYPES[m.archetypeId];
-        if (!arch) continue;
-        const pos = resolveMapCollision(party.homeX + m.offsetX, party.homeZ + m.offsetZ, arch.radius, map);
-        const actor = this.assets.spawnActor({
-          model: arch.model,
-          paletteId: arch.paletteId,
-          scale: arch.scale,
-          hideParts: arch.hideParts,
-          rightWeapon: arch.rightWeapon,
-          leftWeapon: arch.leftWeapon,
-          castShadow: true,
-        });
-        actor.root.position.set(pos.x, 0, pos.z);
-        actor.root.rotation.y = m.facing;
-        actor.play('idle', { loop: true, fade: 0 });
-        this.scene.add(actor.root);
-
-        this.enemies.push({
-          id: this.nextEntityId++,
-          partyId: party.id,
-          partyName: party.name,
-          homeX: party.homeX,
-          homeZ: party.homeZ,
-          aggroRadius: party.aggroRadius,
-          leashRadius: party.leashRadius,
-          aggroed: false,
-          archetype: arch,
-          actor,
-          x: pos.x,
-          z: pos.z,
-          vx: 0,
-          vz: 0,
-          facing: m.facing,
-          hp: arch.maxHp,
-          maxHp: arch.maxHp,
-          attackTimer: 0.6 + Math.random() * 0.7,
-          staggerTimer: 0,
-          stunTimer: 0,
-          slowTimer: 0,
-          hitstopTimer: 0,
-          pendingCast: null,
-          dead: false,
-          deathTimer: 0,
-        });
-      }
-    }
-
-    this.camX = this.heroX;
-    this.camZ = this.heroZ;
-    this.camZoom = 1.0;
-    this.updateCameraProjection();
-
-    this.updateFogOfWar(map);
-    this.drawMinimap(map);
-    this.closeInspectPopup();
-    this.renderEssenceRack();
-    this.refreshTierBadge();
-    const isTouchView = window.matchMedia('(pointer: coarse), (max-width: 860px)').matches;
-    this.showBanner(
-      '잊혀진 지하묘역',
-      isTouchView ? '화면 드래그로 이동 · 좌하단 버튼으로 휠윈드!' : '좌클릭 이동 · 우클릭 휠윈드로 모험가를 처치하고 진화하라',
-    );
-    this.mode = 'play';
+  private generateFreshWorldSeed(): number {
+    return ((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 2026;
   }
 
-  private clearEntities(): void {
-    if (this.heroActor) {
+  private readSavedCheckpoint(): CheckpointSave | null {
+    try {
+      const raw = window.localStorage.getItem(CHECKPOINT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<CheckpointSave>;
+      if (
+        parsed?.version !== 1 ||
+        typeof parsed.stageId !== 'string' ||
+        typeof parsed.x !== 'number' ||
+        typeof parsed.z !== 'number' ||
+        !STAGE_CATALOG.some((s) => s.id === parsed.stageId)
+      ) {
+        return null;
+      }
+      return {
+        version: 1,
+        worldSeed: typeof parsed.worldSeed === 'number' ? parsed.worldSeed >>> 0 : 2026,
+        stageId: parsed.stageId,
+        areaLabel: typeof parsed.areaLabel === 'string' ? parsed.areaLabel : getStageDef(parsed.stageId).name,
+        x: parsed.x,
+        z: parsed.z,
+        heroLevel: Math.max(1, Number(parsed.heroLevel) || 1),
+        heroXp: Math.max(0, Number(parsed.heroXp) || 0),
+        nextLevelXp: Math.max(40, Number(parsed.nextLevelXp) || 70),
+        heroGold: Math.max(0, Number(parsed.heroGold) || 0),
+        essenceSockets: Array.isArray(parsed.essenceSockets) ? parsed.essenceSockets : [],
+        familyKills: parsed.familyKills ?? { melee: 0, ranged: 0, magic: 0 },
+        visitedStageIds: Array.isArray(parsed.visitedStageIds) ? parsed.visitedStageIds : [parsed.stageId],
+        clearedBossStageIds: Array.isArray(parsed.clearedBossStageIds) ? parsed.clearedBossStageIds : [],
+        savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writeCheckpoint(areaLabel: string, showToast = false): void {
+    if (!this.world.map) return;
+    const safePos = resolveMapCollision(this.heroX, this.heroZ, HERO_BASE_STATS.radius, this.world.map);
+    const payload: CheckpointSave = {
+      version: 1,
+      worldSeed: this.worldSeed,
+      stageId: this.currentStageId,
+      areaLabel,
+      x: Number(safePos.x.toFixed(2)),
+      z: Number(safePos.z.toFixed(2)),
+      heroLevel: this.heroLevel,
+      heroXp: this.heroXp,
+      nextLevelXp: this.nextLevelXp,
+      heroGold: this.heroGold,
+      essenceSockets: this.essenceSockets.map((s) => ({ ...s })),
+      familyKills: { ...this.familyKills },
+      visitedStageIds: Array.from(this.visitedStages),
+      clearedBossStageIds: Array.from(this.clearedBossStages),
+      savedAt: Date.now(),
+    };
+    try {
+      window.localStorage.setItem(CHECKPOINT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+    this.refreshTitleScreenButtons();
+    if (showToast && this.autoSaveToastEl) {
+      this.autoSaveToastEl.classList.add('is-visible');
+      this.autoSaveToastTimer = 1.65;
+    }
+  }
+
+  private clearSavedCheckpoint(): void {
+    try {
+      window.localStorage.removeItem(CHECKPOINT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    this.refreshTitleScreenButtons();
+  }
+
+  private refreshTitleScreenButtons(): void {
+    if (!this.titleResumeBtn || !this.titleNewBtn) return;
+    const saved = this.readSavedCheckpoint();
+    if (saved) {
+      this.titleResumeBtn.textContent = `이어하기 · ${saved.areaLabel}`;
+      this.titleNewBtn.hidden = false;
+    } else {
+      this.titleResumeBtn.textContent = '원정 시작';
+      this.titleNewBtn.hidden = true;
+    }
+  }
+
+  private async startNewRun(freshSeed = false): Promise<void> {
+    if (freshSeed) {
+      this.worldSeed = this.generateFreshWorldSeed();
+    }
+    this.visitedStages = new Set(['field_01']);
+    this.clearedBossStages = new Set();
+    await this.loadStage('field_01', { arrival: 'start', keepHeroStats: false });
+  }
+
+  private async respawnFromCheckpoint(): Promise<void> {
+    const saved = this.readSavedCheckpoint();
+    if (!saved) {
+      await this.startNewRun(true);
+      return;
+    }
+    this.worldSeed = saved.worldSeed;
+    this.heroLevel = saved.heroLevel;
+    this.heroXp = saved.heroXp;
+    this.nextLevelXp = saved.nextLevelXp;
+    this.heroGold = saved.heroGold;
+    this.essenceSockets = saved.essenceSockets.map((s) => ({ ...s }));
+    this.familyKills = { ...saved.familyKills };
+    this.visitedStages = new Set(saved.visitedStageIds);
+    this.clearedBossStages = new Set(saved.clearedBossStageIds);
+    this.heroMaxHp = this.getAutoMaxHp();
+    this.heroHp = this.heroMaxHp;
+
+    await this.loadStage(saved.stageId, {
+      arrival: 'checkpoint',
+      checkpointPos: { x: saved.x, z: saved.z },
+      keepHeroStats: true,
+    });
+  }
+
+  private async transitionToStage(
+    stageId: string,
+    arrival: 'start' | 'return',
+  ): Promise<void> {
+    if (this.isLoadingStage) return;
+    await this.loadStage(stageId, { arrival, keepHeroStats: true });
+  }
+
+  private async loadStage(
+    stageId: string,
+    options: {
+      arrival: 'start' | 'return' | 'checkpoint';
+      checkpointPos?: { x: number; z: number };
+      keepHeroStats: boolean;
+    },
+  ): Promise<void> {
+    if (this.isLoadingStage) return;
+    this.isLoadingStage = true;
+    try {
+      this.clearEntities(options.keepHeroStats && this.heroActor !== null);
+      this.titleEl.hidden = true;
+      this.modalEl.hidden = true;
+      this.hudEl.hidden = false;
+      this.audio.startAmbience();
+
+      const stage = getStageDef(stageId);
+      const map = buildStageMap(stage.id, this.worldSeed);
+      await this.world.loadMap(map);
+      this.applyStageLighting(map.lighting);
+
+      this.currentStageId = stage.id;
+      this.visitedStages.add(stage.id);
+      this.fogGrid = new Uint8Array(map.rows * map.cols);
+      this.defeatedParties.clear();
+
+      if (!this.heroActor) {
+        this.heroActor = this.assets.spawnActor({
+          model: 'Skeleton_Warrior',
+          paletteId: 'skel_warrior',
+          scale: 1.0,
+          eyeGlowHex: 0xff6230,
+          rightWeapon: HERO_DUAL_AXE_LOADOUT.rightAsset,
+          leftWeapon: HERO_DUAL_AXE_LOADOUT.leftAsset,
+          castShadow: true,
+          uniqueMaterial: true,
+        });
+        this.scene.add(this.heroActor.root);
+      }
+
+      if (!options.keepHeroStats) {
+        this.heroLevel = 1;
+        this.heroMaxHp = HERO_BASE_STATS.maxHp;
+        this.heroHp = this.heroMaxHp;
+        this.heroXp = 0;
+        this.nextLevelXp = 70;
+        this.heroGold = 0;
+        this.essenceSockets = [];
+        this.familyKills = { melee: 0, ranged: 0, magic: 0 };
+        this.elapsed = 0;
+      } else {
+        this.heroMaxHp = this.getAutoMaxHp();
+        this.heroHp = Math.min(this.heroMaxHp, Math.max(this.heroHp, Math.round(this.heroMaxHp * 0.5)));
+      }
+
+      const rawStart =
+        options.arrival === 'checkpoint' && options.checkpointPos
+          ? options.checkpointPos
+          : options.arrival === 'return'
+            ? map.returnPoint
+            : map.spawnPoint;
+      const safeHero = resolveMapCollision(rawStart.x, rawStart.z, HERO_BASE_STATS.radius, map);
+      this.heroX = safeHero.x;
+      this.heroZ = safeHero.z;
+      this.heroFacing = options.arrival === 'return' ? -Math.PI * 0.25 : Math.PI * 0.75;
+      this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
+      this.heroActor.root.rotation.y = this.heroFacing;
+      this.heroActor.setRollPose(null);
+      this.heroActor.play('idle', { loop: true, fade: 0, force: true });
+      this.heroActor.update(0.016);
+
+      this.pendingModalChoices = [];
+      this.potionCd = 0;
+      this.rollCd = 0;
+      this.destructChop.active = false;
+      this.rollState.active = false;
+      this.isChannelingWhirlwind = false;
+      this.rmbDown = false;
+      this.qKeyDown = false;
+      this.lmbDown = false;
+      this.whirlwindTickCount = 0;
+      this.clickTarget = null;
+      this.hoveredEnemyId = null;
+      this.hoveredDestructId = null;
+      this.hoveredPortalId = null;
+      this.hurtGrace = 1.25;
+      this.portalGraceTimer = 1.65;
+      this.portalDwellTimer = 0;
+
+      // Unlock next portal immediately if this stage's boss was already cleared
+      if (stage.bossGated && this.clearedBossStages.has(stage.id)) {
+        this.world.setPortalUnlocked('portal_next');
+      }
+
+      // Spawn stage-scaled enemies
+      for (const party of map.parties) {
+        for (const m of party.members) {
+          const baseArch = ENEMY_ARCHETYPES[m.archetypeId];
+          if (!baseArch) continue;
+          const arch: EnemyArchetype = {
+            ...baseArch,
+            maxHp: Math.round(baseArch.maxHp * stage.enemyHpScale),
+            damage: Math.max(4, Math.round(baseArch.damage * stage.enemyDmgScale)),
+            xpValue: Math.round(baseArch.xpValue * stage.xpScale),
+          };
+          let pos = resolveMapCollision(party.homeX + m.offsetX, party.homeZ + m.offsetZ, arch.radius, map);
+          // Safety cushion on checkpoint respawn so hero never spawns on top of enemies
+          if (options.arrival === 'checkpoint') {
+            const dx = pos.x - this.heroX;
+            const dz = pos.z - this.heroZ;
+            const d = Math.hypot(dx, dz);
+            if (d < 7.0) {
+              const ang = d > 0.01 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+              pos = resolveMapCollision(
+                this.heroX + Math.cos(ang) * 7.8,
+                this.heroZ + Math.sin(ang) * 7.8,
+                arch.radius,
+                map,
+              );
+            }
+          }
+          const actor = this.assets.spawnActor({
+            model: arch.model,
+            paletteId: arch.paletteId,
+            scale: arch.scale,
+            hideParts: arch.hideParts,
+            rightWeapon: arch.rightWeapon,
+            leftWeapon: arch.leftWeapon,
+            castShadow: true,
+          });
+          actor.root.position.set(pos.x, 0, pos.z);
+          actor.root.rotation.y = m.facing;
+          actor.play('idle', { loop: true, fade: 0 });
+          this.scene.add(actor.root);
+
+          this.enemies.push({
+            id: this.nextEntityId++,
+            partyId: party.id,
+            partyName: party.name,
+            homeX: party.homeX,
+            homeZ: party.homeZ,
+            aggroRadius: party.aggroRadius,
+            leashRadius: party.leashRadius,
+            aggroed: false,
+            archetype: arch,
+            actor,
+            x: pos.x,
+            z: pos.z,
+            vx: 0,
+            vz: 0,
+            facing: m.facing,
+            hp: arch.maxHp,
+            maxHp: arch.maxHp,
+            attackTimer: 0.6 + Math.random() * 0.7,
+            staggerTimer: 0,
+            stunTimer: 0,
+            slowTimer: 0,
+            hitstopTimer: 0,
+            pendingCast: null,
+            dead: false,
+            deathTimer: 0,
+          });
+        }
+      }
+
+      this.camX = this.heroX;
+      this.camZ = this.heroZ;
+      this.camZoom = 1.0;
+      this.updateCameraProjection();
+
+      this.updateFogOfWar(map);
+      this.drawMinimap(map);
+      this.closeInspectPopup();
+      this.renderEssenceRack();
+      this.refreshTierBadge();
+
+      const initCell = worldToCell(this.heroX, this.heroZ, map.cols, map.rows);
+      const initLabel = map.areaNames[initCell.row]?.[initCell.col] ?? map.stageName;
+      this.lastRoomName = initLabel;
+      this.roomTitleEl.textContent = initLabel;
+      if (options.arrival !== 'checkpoint') {
+        this.writeCheckpoint(initLabel, true);
+      }
+
+      const isTouchView = window.matchMedia('(pointer: coarse), (max-width: 860px)').matches;
+      const subText =
+        stage.id === 'field_01'
+          ? isTouchView
+            ? '화면 드래그로 이동 · 좌하단 버튼으로 휠윈드!'
+            : stage.subtitle
+          : stage.subtitle;
+      this.showBanner(stage.name, subText);
+      this.mode = 'play';
+    } finally {
+      this.isLoadingStage = false;
+    }
+  }
+
+  private clearEntities(keepHero = false): void {
+    if (!keepHero && this.heroActor) {
       this.scene.remove(this.heroActor.root);
       this.heroActor = null;
     }
@@ -1819,6 +2136,21 @@ export class ArpgGame {
     }
     if (e.archetype.isBoss) {
       this.addCameraPunch(0, 0, 0.78);
+      const stage = getStageDef(this.currentStageId);
+      if (stage.bossGated && !this.clearedBossStages.has(this.currentStageId)) {
+        this.clearedBossStages.add(this.currentStageId);
+        this.writeCheckpoint(this.lastRoomName, true);
+        if (this.currentStageId === 'castle_03') {
+          this.showBanner('총사령관 격파!', '왕좌의 대성당을 정복했습니다!');
+          setTimeout(() => {
+            if (this.mode === 'play') this.triggerEndModal(true);
+          }, 1100);
+        } else {
+          this.world.setPortalUnlocked('portal_next');
+          this.audio.playEssenceChime(true);
+          this.showBanner('보스 격파!', '다음 구역으로 향하는 차원문이 열렸습니다');
+        }
+      }
     }
 
     // Balanced Auto-Scaling Level-Up (HP, Defense, Move Speed & Base Power rise automatically!)
@@ -1837,11 +2169,9 @@ export class ArpgGame {
     const remainingInParty = this.enemies.some((o) => !o.dead && o.partyId === e.partyId);
     if (!remainingInParty && !this.defeatedParties.has(e.partyId)) {
       this.defeatedParties.add(e.partyId);
-      this.showBanner(`${e.partyName} 전멸!`, `지하묘역 수호 (${this.defeatedParties.size}/${this.world.map.parties.length})`);
-      if (this.defeatedParties.size >= this.world.map.parties.length) {
-        setTimeout(() => {
-          if (this.mode === 'play') this.triggerEndModal(true);
-        }, 1200);
+      const stage = getStageDef(this.currentStageId);
+      if (!stage.bossGated || !e.archetype.isBoss) {
+        this.showBanner(`${e.partyName} 전멸!`, `${stage.name} (${this.defeatedParties.size}/${this.world.map.parties.length})`);
       }
     }
   }
@@ -1931,6 +2261,11 @@ export class ArpgGame {
       if (this.bannerTimer <= 0) this.bannerEl.hidden = true;
     }
 
+    if (this.autoSaveToastTimer > 0) {
+      this.autoSaveToastTimer -= dt;
+      if (this.autoSaveToastTimer <= 0) this.autoSaveToastEl?.classList.remove('is-visible');
+    }
+
     if (this.mode === 'title') {
       this.heroActor?.update(dt);
       this.world.update(dt, this.heroX, this.heroZ);
@@ -1942,6 +2277,7 @@ export class ArpgGame {
     this.potionCd = Math.max(0, this.potionCd - dt);
     this.rollCd = Math.max(0, this.rollCd - dt);
     this.hurtGrace = Math.max(0, this.hurtGrace - dt);
+    this.portalGraceTimer = Math.max(0, this.portalGraceTimer - dt);
 
     this.camShake = Math.max(0, this.camShake - dt * 2.8);
     this.camPunchX *= Math.exp(-dt * 11);
@@ -1984,24 +2320,41 @@ export class ArpgGame {
 
     if ((this.frameCounter % 4) === 0 && this.world.map) {
       this.updateFogOfWar(this.world.map);
-      const cell = worldToCell(this.heroX, this.heroZ);
-      const code = this.world.map.grid[cell.row]?.[cell.col];
-      const roomLabel =
-        code === 'A'
-          ? '지하묘역 초입'
-          : code === 'C'
-            ? '중앙 대성당 홀'
-            : code === 'W'
-              ? '서쪽 무기고'
-              : code === 'E'
-                ? '동쪽 마도서고'
-                : code === 'B'
-                  ? '북동쪽 대성소'
-                  : this.lastRoomName;
-      if (roomLabel !== this.lastRoomName) {
+      const cell = worldToCell(this.heroX, this.heroZ, this.world.map.cols, this.world.map.rows);
+      const roomLabel = this.world.map.areaNames[cell.row]?.[cell.col] ?? this.world.map.stageName;
+      if (roomLabel && roomLabel !== this.lastRoomName) {
         this.lastRoomName = roomLabel;
         this.roomTitleEl.textContent = roomLabel;
+        this.writeCheckpoint(roomLabel, true);
       }
+    }
+
+    // Check interactive portal trigger (requires leaving spawn cushion first, then short dwell)
+    if (this.world.map && !this.isLoadingStage && this.portalGraceTimer <= 0) {
+      let touchingPortal = false;
+      for (const p of this.world.map.portals) {
+        if (Math.hypot(this.heroX - p.x, this.heroZ - p.z) <= p.radius) {
+          touchingPortal = true;
+          const bossLocked = Boolean(p.lockedByBoss && !this.clearedBossStages.has(this.currentStageId));
+          if (bossLocked) {
+            const now = performance.now();
+            if (now - this.lastLockedToastTs > 1500) {
+              this.lastLockedToastTs = now;
+              this.spawnLabel('보스를 처치해야 열립니다!', p.x, 2.2, p.z, '#ff5b4d', 1.05);
+            }
+          } else {
+            this.portalDwellTimer += dt;
+            if (this.portalDwellTimer >= 0.22 || (this.clickTarget?.kind === 'portal' && this.clickTarget.id === p.id)) {
+              this.clickTarget = null;
+              this.portalDwellTimer = 0;
+              void this.transitionToStage(p.targetStageId, p.kind === 'prev' ? 'return' : 'start');
+              return;
+            }
+          }
+          break;
+        }
+      }
+      if (!touchingPortal) this.portalDwellTimer = 0;
     }
 
     this.camX += (this.heroX - this.camX) * Math.min(1, dt * 8.5);
@@ -2352,6 +2705,39 @@ export class ArpgGame {
             this.heroX = next.x;
             this.heroZ = next.z;
             this.heroFacing = Math.atan2(dx, dz);
+            isMoving = true;
+          }
+        }
+      } else if (this.clickTarget.kind === 'portal') {
+        const portalId = this.clickTarget.id;
+        const p = this.world.map.portals.find((x) => x.id === portalId);
+        if (!p) {
+          this.clickTarget = null;
+        } else {
+          const dx = p.x - this.heroX;
+          const dz = p.z - this.heroZ;
+          const dist = Math.hypot(dx, dz);
+          if (dist <= Math.max(1.2, p.radius * 0.72)) {
+            if (p.lockedByBoss && !this.clearedBossStages.has(this.currentStageId)) {
+              this.clickTarget = null;
+              this.spawnLabel('보스를 처치해야 열립니다!', p.x, 2.2, p.z, '#ff5b4d', 1.05);
+            } else if (!this.isLoadingStage) {
+              this.clickTarget = null;
+              void this.transitionToStage(p.targetStageId, p.kind === 'prev' ? 'return' : 'start');
+              return;
+            }
+          } else {
+            const nx = dx / dist;
+            const nz = dz / dist;
+            const next = resolveMapCollision(
+              this.heroX + nx * moveSpeed * dt,
+              this.heroZ + nz * moveSpeed * dt,
+              HERO_BASE_STATS.radius,
+              this.world.map,
+            );
+            this.heroX = next.x;
+            this.heroZ = next.z;
+            this.heroFacing = Math.atan2(nx, nz);
             isMoving = true;
           }
         }
@@ -2745,6 +3131,17 @@ export class ArpgGame {
         return;
       }
     }
+    if (this.hoveredPortalId !== null && this.world.map) {
+      const p = this.world.map.portals.find((x) => x.id === this.hoveredPortalId);
+      if (p) {
+        const locked = Boolean(p.lockedByBoss && !this.clearedBossStages.has(this.currentStageId));
+        this.hoverRing.visible = true;
+        this.hoverRing.position.set(p.x, 0.06, p.z);
+        this.hoverRing.scale.setScalar(p.radius * 1.12);
+        (this.hoverRing.material as THREE.MeshBasicMaterial).color.setHex(locked ? 0xff463c : p.colorHex);
+        return;
+      }
+    }
     if (this.hoveredEnemyId !== null) {
       const e = this.enemies.find((x) => x.id === this.hoveredEnemyId && !x.dead);
       if (e) {
@@ -2785,22 +3182,158 @@ export class ArpgGame {
     this.closeInspectPopup();
     this.audio.updateWhirlwindAudio(false, 1, 0);
     const st = getWhirlwindStage(this.getEvolutionPower());
+    const saved = this.readSavedCheckpoint();
+    const savedLabel = saved?.areaLabel ?? this.lastRoomName;
+
+    this.modalEl.hidden = false;
+    if (victory) {
+      this.modalEl.innerHTML = `
+        <div class="modal-card compact soul-panel">
+          <div class="modal-kicker">SANCTUM CONQUERED</div>
+          <h2>왕성 정복 · 폭풍의 군주</h2>
+          <p>황야에서 병영, 마법사의 탑 10층, 왕좌의 대성당까지 모든 인간 원정대를 쓸어버렸습니다.<br/>Lv.${this.heroLevel} · 휠윈드 ${st.stage}단계 (${st.name}) · 정수 ${this.essenceSockets.length}개</p>
+          <div class="modal-btn-col">
+            <button type="button" class="play-cta" id="arpg-retry-btn">새 원정 시작 (새 맵 시드)</button>
+          </div>
+        </div>
+      `;
+      this.modalEl.querySelector('#arpg-retry-btn')!.addEventListener('click', () => {
+        this.audio.playUiClick();
+        this.clearSavedCheckpoint();
+        void this.startNewRun(true);
+      });
+    } else {
+      this.modalEl.innerHTML = `
+        <div class="modal-card compact soul-panel">
+          <div class="modal-kicker">SHATTERED BONES</div>
+          <h2>해골이 부서졌습니다</h2>
+          <p>인간 원정대에게 쓰러졌습니다. 구르기(F)로 장판을 피하고 휠윈드 정수를 모아 반격하세요.<br/><b style="color:#f1dcb1">마지막 저장 지점: ${savedLabel}</b></p>
+          <div class="modal-btn-col">
+            <button type="button" class="play-cta" id="arpg-respawn-btn">마지막 진입 장소에서 재시작</button>
+            <button type="button" class="secondary-cta" id="arpg-fresh-btn">처음부터 새 원정 시작</button>
+          </div>
+        </div>
+      `;
+      this.modalEl.querySelector('#arpg-respawn-btn')!.addEventListener('click', () => {
+        this.audio.playUiClick();
+        void this.respawnFromCheckpoint();
+      });
+      this.modalEl.querySelector('#arpg-fresh-btn')!.addEventListener('click', () => {
+        this.audio.playUiClick();
+        this.clearSavedCheckpoint();
+        void this.startNewRun(true);
+      });
+    }
+  }
+
+  private openWorldMapModal(): void {
+    this.mode = 'modal';
+    this.isChannelingWhirlwind = false;
+    this.rmbDown = false;
+    this.qKeyDown = false;
+    this.lmbDown = false;
+    this.closeInspectPopup();
+    this.audio.updateWhirlwindAudio(false, 1, 0);
+
+    const acts: Array<{ key: string; title: string }> = [
+      { key: 'field', title: '제1막 · 시작 필드' },
+      { key: 'barracks', title: '제2막 · 병영 (총 4개 층)' },
+      { key: 'tower', title: '제3막 · 마법사의 탑 (총 10개 층)' },
+      { key: 'castle_field', title: '제4막 · 성 외곽 대필드' },
+      { key: 'castle', title: '제4막 · 성 내부 (총 3개 층)' },
+    ];
+
+    const seedHex = this.worldSeed.toString(16).toUpperCase().padStart(8, '0');
+    const actSections = acts
+      .map((a) => {
+        const chips = STAGE_CATALOG.filter((s) => s.act === a.key)
+          .map((s) => {
+            const isCurrent = s.id === this.currentStageId;
+            const isVisited = this.visitedStages.has(s.id);
+            const cls = isCurrent ? 'is-current' : isVisited ? 'is-visited' : 'is-locked';
+            const clearedMark = s.bossGated && this.clearedBossStages.has(s.id) ? ' ★' : '';
+            return `<button type="button" class="stage-chip ${cls}" data-stage-id="${s.id}" ${isVisited ? '' : 'disabled'}>${s.shortName}${clearedMark}</button>`;
+          })
+          .join('');
+        return `<div class="worldmap-act"><div class="worldmap-act-title">${a.title}</div><div class="worldmap-stages">${chips}</div></div>`;
+      })
+      .join('');
+
+    this.modalEl.hidden = false;
+    this.modalEl.innerHTML = `
+      <div class="modal-card worldmap-card soul-panel">
+        <div class="worldmap-head">
+          <div>
+            <div class="modal-kicker">WORLD MAP · DIABLO II WAYPOINT MATRIX</div>
+            <h2 style="margin:0">던전 지도 및 구역 이동</h2>
+          </div>
+          <div class="worldmap-seed">MAP SEED #${seedHex}</div>
+        </div>
+        <p style="margin-bottom:12px">방문한 구역(밝은 칩)을 클릭하면 해당 층 입구로 즉시 이동합니다. 구역 이름이 바뀔 때마다 자동 저장됩니다.</p>
+        ${actSections}
+        <div class="modal-btn-col" style="margin-top:14px">
+          <button type="button" class="play-cta" id="arpg-worldmap-close">닫기</button>
+        </div>
+      </div>
+    `;
+
+    this.modalEl.querySelector('#arpg-worldmap-close')!.addEventListener('click', () => {
+      this.audio.playUiClick();
+      this.modalEl.hidden = true;
+      this.mode = 'play';
+    });
+
+    this.modalEl.querySelectorAll<HTMLButtonElement>('.stage-chip[data-stage-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.dataset.stageId!;
+        this.audio.playUiClick();
+        if (targetId === this.currentStageId) {
+          this.modalEl.hidden = true;
+          this.mode = 'play';
+          return;
+        }
+        void this.loadStage(targetId, { arrival: 'start', keepHeroStats: true });
+      });
+    });
+  }
+
+  private openResetChoiceModal(): void {
+    this.mode = 'modal';
+    this.isChannelingWhirlwind = false;
+    this.rmbDown = false;
+    this.qKeyDown = false;
+    this.lmbDown = false;
+    this.closeInspectPopup();
+    this.audio.updateWhirlwindAudio(false, 1, 0);
+
+    const saved = this.readSavedCheckpoint();
     this.modalEl.hidden = false;
     this.modalEl.innerHTML = `
       <div class="modal-card compact soul-panel">
-        <div class="modal-kicker">${victory ? 'CATACOMBS RECLAIMED' : 'SHATTERED BONES'}</div>
-        <h2>${victory ? '폭풍의 군주 승리' : '해골이 부서졌습니다'}</h2>
-        <p>${
-          victory
-            ? `모든 인간 원정대(${this.world.map.parties.length}개 파티)를 처단하고 지하묘역을 지켜냈습니다.<br/>Lv.${this.heroLevel} · 휠윈드 ${st.stage}단계 (${st.name}) · 정수 ${this.essenceSockets.length}개`
-            : `인간 원정대에게 쓰러졌습니다. 구르기(F)로 장판을 피하고, DNA 정수를 모아 휠윈드를 진화시켜 보세요.`
-        }</p>
-        <button type="button" class="play-cta" id="arpg-retry-btn">다시 출격</button>
+        <div class="modal-kicker">CHECKPOINT & REBUILD</div>
+        <h2>재시작 옵션</h2>
+        <p>${saved ? `마지막 저장 지점(<b>${saved.areaLabel}</b>)으로 돌아가거나, 새로운 랜덤 던전 시드로 1막부터 다시 시작할 수 있습니다.` : '새로운 랜덤 던전 시드로 원정을 다시 시작합니다.'}</p>
+        <div class="modal-btn-col">
+          ${saved ? '<button type="button" class="play-cta" id="arpg-rc-cp">마지막 저장 지점으로 복귀</button>' : ''}
+          <button type="button" class="${saved ? 'secondary-cta' : 'play-cta'}" id="arpg-rc-new">새 원정 시작 (새 맵 시드)</button>
+          <button type="button" class="secondary-cta" id="arpg-rc-cancel">계속 플레이</button>
+        </div>
       </div>
     `;
-    this.modalEl.querySelector('#arpg-retry-btn')!.addEventListener('click', () => {
+
+    this.modalEl.querySelector('#arpg-rc-cp')?.addEventListener('click', () => {
       this.audio.playUiClick();
-      void this.startNewRun();
+      void this.respawnFromCheckpoint();
+    });
+    this.modalEl.querySelector('#arpg-rc-new')!.addEventListener('click', () => {
+      this.audio.playUiClick();
+      this.clearSavedCheckpoint();
+      void this.startNewRun(true);
+    });
+    this.modalEl.querySelector('#arpg-rc-cancel')!.addEventListener('click', () => {
+      this.audio.playUiClick();
+      this.modalEl.hidden = true;
+      this.mode = 'play';
     });
   }
 
@@ -2823,15 +3356,15 @@ export class ArpgGame {
     for (let i = 0; i < this.fogGrid.length; i++) {
       if (this.fogGrid[i] === 2) this.fogGrid[i] = 1;
     }
-    const hc = worldToCell(this.heroX, this.heroZ);
+    const hc = worldToCell(this.heroX, this.heroZ, map.cols, map.rows);
     const tileRadius = Math.ceil(LIGHT_RADIUS_WORLD / TILE_SIZE);
-    for (let r = Math.max(0, hc.row - tileRadius); r <= Math.min(MAP_ROWS - 1, hc.row + tileRadius); r++) {
-      for (let c = Math.max(0, hc.col - tileRadius); c <= Math.min(MAP_COLS - 1, hc.col + tileRadius); c++) {
+    for (let r = Math.max(0, hc.row - tileRadius); r <= Math.min(map.rows - 1, hc.row + tileRadius); r++) {
+      for (let c = Math.max(0, hc.col - tileRadius); c <= Math.min(map.cols - 1, hc.col + tileRadius); c++) {
         if (!isCellWalkable(map.grid, c, r)) continue;
-        const pos = cellToWorld(c, r);
+        const pos = cellToWorld(c, r, map.cols, map.rows);
         if (Math.hypot(pos.x - this.heroX, pos.z - this.heroZ) > LIGHT_RADIUS_WORLD) continue;
         if (this.hasGridLos(map.grid, hc.col, hc.row, c, r)) {
-          this.fogGrid[r * MAP_COLS + c] = 2;
+          this.fogGrid[r * map.cols + c] = 2;
         }
       }
     }
@@ -2859,18 +3392,25 @@ export class ArpgGame {
       return [half + (dx - dz) * SQRT1_2 * scale, half + (dx + dz) * SQRT1_2 * scale];
     };
 
+    const hc = worldToCell(this.heroX, this.heroZ, map.cols, map.rows);
+    const rMin = Math.max(0, hc.row - 14);
+    const rMax = Math.min(map.rows - 1, hc.row + 14);
+    const cMin = Math.max(0, hc.col - 14);
+    const cMax = Math.min(map.cols - 1, hc.col + 14);
+
     const halfT = TILE_SIZE * 0.5;
     const wallSegments: Array<[number, number, number, number, boolean]> = [];
 
-    for (let r = 0; r < MAP_ROWS; r++) {
-      for (let c = 0; c < MAP_COLS; c++) {
-        const vis = this.fogGrid[r * MAP_COLS + c];
+    for (let r = rMin; r <= rMax; r++) {
+      for (let c = cMin; c <= cMax; c++) {
+        const vis = this.fogGrid[r * map.cols + c];
         if (vis === 0) continue;
         const code = map.grid[r][c];
         if (code === '.') continue;
 
-        const wx = (c - MAP_COLS * 0.5 + 0.5) * TILE_SIZE;
-        const wz = (r - MAP_ROWS * 0.5 + 0.5) * TILE_SIZE;
+        const center = cellToWorld(c, r, map.cols, map.rows);
+        const wx = center.x;
+        const wz = center.z;
         const pN = toMini(wx - halfT, wz - halfT);
         const pE = toMini(wx + halfT, wz - halfT);
         const pS = toMini(wx + halfT, wz + halfT);
@@ -2886,9 +3426,13 @@ export class ArpgGame {
               ? isLit
                 ? 'rgba(156, 122, 78, 0.7)'
                 : 'rgba(58, 48, 36, 0.42)'
-              : isLit
-                ? 'rgba(148, 136, 114, 0.68)'
-                : 'rgba(54, 52, 60, 0.44)';
+              : code === 'R'
+                ? isLit
+                  ? 'rgba(184, 160, 122, 0.72)'
+                  : 'rgba(72, 62, 48, 0.42)'
+                : isLit
+                  ? 'rgba(148, 136, 114, 0.68)'
+                  : 'rgba(54, 52, 60, 0.44)';
 
         ctx.beginPath();
         ctx.moveTo(pN[0], pN[1]);
@@ -2920,9 +3464,25 @@ export class ArpgGame {
     ctx.arc(half, half, LIGHT_RADIUS_WORLD * scale * 0.78, 0, Math.PI * 2);
     ctx.stroke();
 
+    // Portals (shown whenever their tile has been revealed!)
+    for (const p of map.portals) {
+      const pCell = worldToCell(p.x, p.z, map.cols, map.rows);
+      if ((this.fogGrid[pCell.row * map.cols + pCell.col] ?? 0) === 0) continue;
+      const [px, py] = toMini(p.x, p.z);
+      const locked = Boolean(p.lockedByBoss && !this.clearedBossStages.has(this.currentStageId));
+      ctx.fillStyle = p.kind === 'prev' ? '#58c4ff' : locked ? '#ff463c' : '#ffd262';
+      ctx.beginPath();
+      ctx.moveTo(px, py - 4.5);
+      ctx.lineTo(px + 4.5, py);
+      ctx.lineTo(px, py + 4.5);
+      ctx.lineTo(px - 4.5, py);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     for (const es of this.essences) {
-      const cell = worldToCell(es.x, es.z);
-      if (this.fogGrid[cell.row * MAP_COLS + cell.col] === 0) continue;
+      const cell = worldToCell(es.x, es.z, map.cols, map.rows);
+      if ((this.fogGrid[cell.row * map.cols + cell.col] ?? 0) === 0) continue;
       const [mx, my] = toMini(es.x, es.z);
       ctx.fillStyle = DNA_FAMILY_META[es.family].colorHex;
       ctx.beginPath();
@@ -2936,8 +3496,8 @@ export class ArpgGame {
 
     for (const e of this.enemies) {
       if (e.dead) continue;
-      const cell = worldToCell(e.x, e.z);
-      if (this.fogGrid[cell.row * MAP_COLS + cell.col] !== 2) continue;
+      const cell = worldToCell(e.x, e.z, map.cols, map.rows);
+      if ((this.fogGrid[cell.row * map.cols + cell.col] ?? 0) !== 2) continue;
       const [mx, my] = toMini(e.x, e.z);
       ctx.fillStyle = e.archetype.isBoss ? '#ff3830' : e.archetype.role === 'healer' ? '#ffe066' : '#f0784a';
       ctx.beginPath();
@@ -3054,6 +3614,32 @@ export class ArpgGame {
       ctx.fillRect(sx - w * 0.5 - 1, sy - 1, w + 2, h + 2);
       ctx.fillStyle = e.archetype.role === 'healer' ? '#e8c448' : e.archetype.isBoss ? '#ff7c2b' : '#d63232';
       ctx.fillRect(sx - w * 0.5, sy, w * pct, h);
+    }
+
+    // Crisp Portal Waypoint Badges on nearby transitions
+    if (this.world.map?.portals) {
+      ctx.save();
+      ctx.font = '700 12px Pretendard, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const p of this.world.map.portals) {
+        if (Math.hypot(p.x - this.heroX, p.z - this.heroZ) > 16) continue;
+        this.tmpProj.set(p.x, 2.35, p.z).project(this.camera);
+        if (this.tmpProj.z > 1) continue;
+        const sx = (this.tmpProj.x * 0.5 + 0.5) * this.viewW;
+        const sy = (-this.tmpProj.y * 0.5 + 0.5) * this.viewH;
+        const locked = Boolean(p.lockedByBoss && !this.clearedBossStages.has(this.currentStageId));
+        const txt = locked ? `${p.label} (보스 처치 필요)` : `${p.kind === 'prev' ? '◀ ' : '▶ '}${p.label}`;
+        const tw = ctx.measureText(txt).width + 14;
+        ctx.fillStyle = 'rgba(6, 7, 11, 0.85)';
+        ctx.fillRect(sx - tw * 0.5, sy - 11, tw, 22);
+        ctx.strokeStyle = locked ? '#ff5548' : p.kind === 'prev' ? '#58c4ff' : '#ffd262';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(sx - tw * 0.5, sy - 11, tw, 22);
+        ctx.fillStyle = locked ? '#ff8b80' : p.kind === 'prev' ? '#bce9ff' : '#fff0c4';
+        ctx.fillText(txt, sx, sy + 0.5);
+      }
+      ctx.restore();
     }
   }
 

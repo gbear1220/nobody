@@ -1,8 +1,10 @@
+import { ACT_LIGHTING, type ActId, type StageLightingSpec } from './StageCatalog';
+
 export const TILE_SIZE = 4; // Exact KayKit Dungeon 1.1 large floor & wall module width (4.0u)
 export const MAP_COLS = 16;
 export const MAP_ROWS = 16;
 
-export type RoomCode = '.' | 'A' | 'H' | 'C' | 'W' | 'E' | 'B';
+export type RoomCode = '.' | 'A' | 'H' | 'C' | 'W' | 'E' | 'B' | 'F' | 'P' | 'R' | 'K';
 
 export interface FloorTileSpec {
   col: number;
@@ -66,16 +68,38 @@ export interface AdventurerPartySpec {
   members: Array<{ archetypeId: string; offsetX: number; offsetZ: number; facing: number }>;
 }
 
+export interface MapPortalSpec {
+  id: string;
+  kind: 'next' | 'prev';
+  label: string;
+  targetStageId: string;
+  x: number;
+  z: number;
+  radius: number;
+  lockedByBoss?: boolean;
+  colorHex: number;
+}
+
 export interface CatacombMap {
+  stageId: string;
+  stageName: string;
+  act: ActId;
+  seed: number;
+  cols: number;
+  rows: number;
   grid: RoomCode[][];
+  areaNames: string[][];
   floors: FloorTileSpec[];
   props: StaticPropSpec[];
   colliders: BoxCollider[];
   destructibles: DestructibleSpec[];
   torches: TorchSpec[];
   parties: AdventurerPartySpec[];
+  portals: MapPortalSpec[];
   spawnPoint: { x: number; z: number };
+  returnPoint: { x: number; z: number };
   bossPoint: { x: number; z: number };
+  lighting: StageLightingSpec;
 }
 
 /**
@@ -106,22 +130,34 @@ const LAYOUT_ROWS: string[] = [
   '.....AAAAAA.....',
 ];
 
-export function cellToWorld(col: number, row: number): { x: number; z: number } {
+export function cellToWorld(
+  col: number,
+  row: number,
+  cols = MAP_COLS,
+  rows = MAP_ROWS,
+): { x: number; z: number } {
   return {
-    x: (col - MAP_COLS * 0.5 + 0.5) * TILE_SIZE,
-    z: (row - MAP_ROWS * 0.5 + 0.5) * TILE_SIZE,
+    x: (col - cols * 0.5 + 0.5) * TILE_SIZE,
+    z: (row - rows * 0.5 + 0.5) * TILE_SIZE,
   };
 }
 
-export function worldToCell(x: number, z: number): { col: number; row: number } {
+export function worldToCell(
+  x: number,
+  z: number,
+  cols = MAP_COLS,
+  rows = MAP_ROWS,
+): { col: number; row: number } {
   return {
-    col: Math.floor(x / TILE_SIZE + MAP_COLS * 0.5),
-    row: Math.floor(z / TILE_SIZE + MAP_ROWS * 0.5),
+    col: Math.floor(x / TILE_SIZE + cols * 0.5),
+    row: Math.floor(z / TILE_SIZE + rows * 0.5),
   };
 }
 
 export function isCellWalkable(grid: RoomCode[][], col: number, row: number): boolean {
-  if (row < 0 || row >= MAP_ROWS || col < 0 || col >= MAP_COLS) return false;
+  const rows = grid.length;
+  const cols = grid[0]?.length ?? 0;
+  if (row < 0 || row >= rows || col < 0 || col >= cols) return false;
   return grid[row][col] !== '.';
 }
 
@@ -502,16 +538,42 @@ export function buildCatacombMap(seed = 2026): CatacombMap {
     },
   ];
 
+  const areaNames: string[][] = grid.map((line) =>
+    line.map((c) =>
+      c === 'A'
+        ? '지하묘역 초입'
+        : c === 'C'
+          ? '중앙 대성당 홀'
+          : c === 'W'
+            ? '서쪽 무기고'
+            : c === 'E'
+              ? '동쪽 마도서고'
+              : c === 'B'
+                ? '북동쪽 대성소'
+                : '연결 회랑',
+    ),
+  );
+
   return {
+    stageId: 'legacy_catacomb',
+    stageName: '잊혀진 지하묘역',
+    act: 'barracks',
+    seed,
+    cols: MAP_COLS,
+    rows: MAP_ROWS,
     grid,
+    areaNames,
     floors,
     props,
     colliders,
     destructibles,
     torches,
     parties,
+    portals: [],
     spawnPoint,
+    returnPoint: { x: bossPoint.x, z: bossPoint.z + 2.0 },
     bossPoint,
+    lighting: ACT_LIGHTING.barracks,
   };
 }
 
@@ -530,13 +592,15 @@ export function resolveMapCollision(
   let rz = z;
 
   // 1. Push out of any adjacent non-walkable void tile (treats each '.' tile as a 4x4 solid wall box!)
-  const { col: baseCol, row: baseRow } = worldToCell(rx, rz);
+  const cols = map.cols || map.grid[0]?.length || MAP_COLS;
+  const rows = map.rows || map.grid.length || MAP_ROWS;
+  const { col: baseCol, row: baseRow } = worldToCell(rx, rz, cols, rows);
   for (let dr = -1; dr <= 1; dr++) {
     for (let dc = -1; dc <= 1; dc++) {
       const nc = baseCol + dc;
       const nr = baseRow + dr;
       if (isCellWalkable(map.grid, nc, nr)) continue;
-      const c = cellToWorld(nc, nr);
+      const c = cellToWorld(nc, nr, cols, rows);
       const half = TILE_SIZE * 0.5;
       const minX = c.x - half;
       const maxX = c.x + half;
@@ -555,7 +619,7 @@ export function resolveMapCollision(
           rz += (dz / d) * (pad - d);
         } else {
           // Deep inside void cell -> snap toward nearest walkable neighbor center
-          const curCenter = cellToWorld(baseCol, baseRow);
+          const curCenter = cellToWorld(baseCol, baseRow, cols, rows);
           rx = curCenter.x;
           rz = curCenter.z;
         }

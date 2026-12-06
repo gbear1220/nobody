@@ -1,11 +1,21 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { CatacombMap, DestructibleSpec } from './DungeonMap';
+import type { CatacombMap, DestructibleSpec, MapPortalSpec } from './DungeonMap';
 
 export interface ActiveDestructible extends DestructibleSpec {
   mesh: THREE.Object3D;
   alive: boolean;
   hitFlash: number;
+}
+
+interface PortalVisual {
+  spec: MapPortalSpec;
+  group: THREE.Group;
+  innerRing: THREE.Mesh;
+  outerRing: THREE.Mesh;
+  beam: THREE.Mesh;
+  halo: THREE.Sprite;
+  unlocked: boolean;
 }
 
 interface TorchFlame {
@@ -39,6 +49,7 @@ export class DungeonWorld {
   private readonly torchLights: THREE.PointLight[] = [];
   private readonly torchFlames: TorchFlame[] = [];
   private readonly mistPatches: MistPatch[] = [];
+  private readonly portalVisuals: PortalVisual[] = [];
   private readonly dustPoints: THREE.Points;
 
   public map!: CatacombMap;
@@ -58,7 +69,7 @@ export class DungeonWorld {
 
     // Invisible mathematical ground plane at y=0 strictly for instant 0-cost mouse click raycasting!
     this.floorClickPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(160, 160),
+      new THREE.PlaneGeometry(280, 280),
       new THREE.MeshBasicMaterial({ visible: false }),
     );
     this.floorClickPlane.rotation.x = -Math.PI / 2;
@@ -165,8 +176,8 @@ export class DungeonWorld {
 
     // Deep pitch-black gothic abyss pit floor far below the iron floor grates
     const abyss = new THREE.Mesh(
-      new THREE.PlaneGeometry(110, 110),
-      new THREE.MeshBasicMaterial({ color: 0x030306 }),
+      new THREE.PlaneGeometry(260, 260),
+      new THREE.MeshBasicMaterial({ color: map.lighting?.bgHex ?? 0x030306 }),
     );
     abyss.rotation.x = -Math.PI / 2;
     abyss.position.y = -1.25;
@@ -231,20 +242,59 @@ export class DungeonWorld {
       }
     }
 
-    // 2. Place 3D Walls, Arches, Pillars, Torches, Banners, Furniture & Story Props
+    // 2. Place 3D Walls, Arches, Pillars, Torches, Banners, Trees & Furniture (InstancedMesh batched >= 4!)
+    const propBuckets = new Map<string, { asset: string; castShadow: boolean; items: typeof map.props }>();
     for (const p of map.props) {
-      const tpl = this.templateCache.get(p.asset);
-      if (!tpl) continue;
-      const obj = tpl.clone(true);
-      obj.position.set(p.x, p.y, p.z);
-      obj.rotation.y = p.rotY;
-      obj.scale.setScalar(p.scale);
-      if (p.castShadow) {
-        obj.traverse((o) => {
-          if (o instanceof THREE.Mesh) o.castShadow = true;
-        });
+      const key = `${p.asset}::${p.castShadow ? 1 : 0}`;
+      let bucket = propBuckets.get(key);
+      if (!bucket) {
+        bucket = { asset: p.asset, castShadow: Boolean(p.castShadow), items: [] };
+        propBuckets.set(key, bucket);
       }
-      this.root.add(obj);
+      bucket.items.push(p);
+    }
+
+    for (const bucket of propBuckets.values()) {
+      const tpl = this.templateCache.get(bucket.asset);
+      if (!tpl) continue;
+      const childMeshes: THREE.Mesh[] = [];
+      tpl.updateMatrixWorld(true);
+      tpl.traverse((o) => {
+        if (o instanceof THREE.Mesh) childMeshes.push(o);
+      });
+
+      if (childMeshes.length === 1 && bucket.items.length >= 4) {
+        const src = childMeshes[0];
+        const inst = new THREE.InstancedMesh(src.geometry, src.material, bucket.items.length);
+        inst.receiveShadow = true;
+        inst.castShadow = bucket.castShadow;
+        const localMat = src.matrixWorld;
+        const m = new THREE.Matrix4();
+        for (let i = 0; i < bucket.items.length; i++) {
+          const p = bucket.items[i];
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(0, p.rotY, 0);
+          dummy.scale.setScalar(p.scale);
+          dummy.updateMatrix();
+          m.multiplyMatrices(dummy.matrix, localMat);
+          inst.setMatrixAt(i, m);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        this.root.add(inst);
+      } else {
+        for (const p of bucket.items) {
+          const obj = tpl.clone(true);
+          obj.position.set(p.x, p.y, p.z);
+          obj.rotation.y = p.rotY;
+          obj.scale.setScalar(p.scale);
+          if (bucket.castShadow) {
+            obj.traverse((o) => {
+              if (o instanceof THREE.Mesh) o.castShadow = true;
+            });
+          }
+          this.root.add(obj);
+        }
+      }
     }
 
     // 3. Place Interactive Destructible Objects (clickable with LMB!)
@@ -288,17 +338,18 @@ export class DungeonWorld {
       });
     }
 
-    // 5. Light-Reactive Low-Lying Subterranean Mist (catches warm torch/hero light, pitch-black in unlit distance!)
+    // 5. Light-Reactive Low-Lying Subterranean Mist (capped density for large 36x36 maps!)
     const mistGeo = new THREE.PlaneGeometry(11.5, 11.5);
     mistGeo.rotateX(-Math.PI / 2);
     const mistMat = new THREE.MeshLambertMaterial({
       map: this.mistTexture,
-      color: 0x7b90b2,
+      color: map.lighting?.mistColor ?? 0x7b90b2,
       transparent: true,
-      opacity: 0.3,
+      opacity: map.lighting?.mistOpacity ?? 0.3,
       depthWrite: false,
     });
-    for (let i = 0; i < map.floors.length; i += 6) {
+    const mistStride = Math.max(6, Math.ceil(map.floors.length / 42));
+    for (let i = 0; i < map.floors.length; i += mistStride) {
       const f = map.floors[i];
       const m = new THREE.Mesh(mistGeo, mistMat);
       const y = 0.22 + (i % 3) * 0.22;
@@ -313,6 +364,93 @@ export class DungeonWorld {
         phase: i * 0.9,
       });
     }
+
+    // 6. 3D Glowing Stage Transition Portals (Previous / Next Floor / Boss-Gated)
+    for (const portal of map.portals) {
+      const grp = new THREE.Group();
+      grp.position.set(portal.x, 0, portal.z);
+      const colorHex = portal.colorHex;
+
+      const innerGeo = new THREE.RingGeometry(0.82, 1.24, 28);
+      innerGeo.rotateX(-Math.PI / 2);
+      const innerMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const innerRing = new THREE.Mesh(innerGeo, innerMat);
+      innerRing.position.y = 0.08;
+
+      const outerGeo = new THREE.RingGeometry(1.38, 1.56, 6);
+      outerGeo.rotateX(-Math.PI / 2);
+      const outerMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.58,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const outerRing = new THREE.Mesh(outerGeo, outerMat);
+      outerRing.position.y = 0.09;
+
+      const beamGeo = new THREE.CylinderGeometry(0.55, 0.96, 3.8, 18, 1, true);
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: portal.lockedByBoss ? 0.14 : 0.22,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.y = 1.95;
+
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.flameTexture,
+          color: colorHex,
+          transparent: true,
+          opacity: 0.75,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      halo.position.y = 1.15;
+      halo.scale.set(2.2, 2.8, 1);
+
+      grp.add(innerRing, outerRing, beam, halo);
+      this.root.add(grp);
+      this.portalVisuals.push({
+        spec: portal,
+        group: grp,
+        innerRing,
+        outerRing,
+        beam,
+        halo,
+        unlocked: !portal.lockedByBoss,
+      });
+    }
+  }
+
+  public setPortalUnlocked(portalId: string): void {
+    const pv = this.portalVisuals.find((p) => p.spec.id === portalId);
+    if (!pv) return;
+    pv.unlocked = true;
+    pv.spec.lockedByBoss = false;
+    const openColor = 0xffbe52;
+    (pv.innerRing.material as THREE.MeshBasicMaterial).color.setHex(openColor);
+    (pv.outerRing.material as THREE.MeshBasicMaterial).color.setHex(openColor);
+    const beamMat = pv.beam.material as THREE.MeshBasicMaterial;
+    beamMat.color.setHex(openColor);
+    beamMat.opacity = 0.26;
+    pv.halo.material.color.setHex(openColor);
   }
 
   public update(dt: number, heroX: number, heroZ: number): void {
@@ -377,11 +515,28 @@ export class DungeonWorld {
 
     const attr = this.dustPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < attr.count; i++) {
+      let x = attr.getX(i);
+      let z = attr.getZ(i);
       let y = attr.getY(i) + dt * 0.24;
       if (y > 5.0) y = 0.35;
-      attr.setY(i, y);
+      if (x - heroX > 28) x -= 56;
+      else if (x - heroX < -28) x += 56;
+      if (z - heroZ > 28) z -= 56;
+      else if (z - heroZ < -28) z += 56;
+      attr.setXYZ(i, x, y, z);
     }
     attr.needsUpdate = true;
+
+    // 5. Animate 3D stage transition portals
+    for (let i = 0; i < this.portalVisuals.length; i++) {
+      const pv = this.portalVisuals[i];
+      const pulse = 1 + Math.sin(this.time * 4.2 + i) * 0.08;
+      pv.innerRing.rotation.z += dt * 1.4;
+      pv.outerRing.rotation.z -= dt * 0.9;
+      pv.innerRing.scale.setScalar(pulse);
+      pv.halo.position.y = 1.15 + Math.sin(this.time * 3.1 + i) * 0.16;
+      pv.halo.scale.set(2.1 * pulse, 2.7 * pulse, 1);
+    }
   }
 
   public clear(): void {
@@ -391,5 +546,6 @@ export class DungeonWorld {
     this.destructibles = [];
     this.torchFlames.length = 0;
     this.mistPatches.length = 0;
+    this.portalVisuals.length = 0;
   }
 }

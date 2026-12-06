@@ -485,13 +485,54 @@ body,
 }
 
 .minimap-room {
-  padding: 4px 12px;
+  cursor: pointer;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  font-family: var(--font-kr);
   font-size: 12px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--gold-hi);
   text-shadow: 0 2px 6px #000;
   white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.14s ease, filter 0.14s ease;
+}
+
+.minimap-room:hover {
+  border-color: var(--gold-hi);
+  filter: brightness(1.1);
+}
+
+.minimap-room::after {
+  content: '▾';
+  font-size: 10px;
+  color: var(--gold);
+  opacity: 0.85;
+}
+
+.autosave-toast {
+  padding: 2px 9px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #f4d68c;
+  background: rgba(8, 9, 13, 0.88);
+  border: 1px solid rgba(198, 165, 104, 0.45);
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+  pointer-events: none;
+}
+
+.autosave-toast.is-visible {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .minimap-compass {
@@ -1205,6 +1246,125 @@ body,
   font-weight: 800;
   color: #161006;
   background: linear-gradient(90deg, #f0cf7b, #d69c36);
+}
+
+.secondary-cta {
+  cursor: pointer;
+  margin-top: 8px;
+  font-family: var(--font-kr);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #cec4b2;
+  padding: 9px 26px;
+  background: rgba(14, 15, 22, 0.88);
+  border: 1px solid rgba(198, 165, 104, 0.4);
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.secondary-cta:hover {
+  border-color: var(--gold-hi);
+  color: var(--gold-hi);
+}
+
+.modal-btn-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+/* World Map / Waypoint Progress Modal */
+.modal-card.worldmap-card {
+  width: min(720px, 95vw);
+  max-height: 88vh;
+  padding: 18px 20px 18px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(198, 165, 104, 0.45) rgba(8, 9, 13, 0.9);
+  text-align: left;
+}
+
+.modal-card.worldmap-card::-webkit-scrollbar {
+  width: 6px;
+}
+
+.modal-card.worldmap-card::-webkit-scrollbar-track {
+  background: rgba(8, 9, 13, 0.9);
+}
+
+.modal-card.worldmap-card::-webkit-scrollbar-thumb {
+  background: rgba(198, 165, 104, 0.45);
+  border-radius: 3px;
+}
+
+.worldmap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(198, 165, 104, 0.25);
+}
+
+.worldmap-seed {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+
+.worldmap-act {
+  margin-bottom: 8px;
+  padding: 8px 11px;
+  background: rgba(8, 9, 14, 0.72);
+  border: 1px solid rgba(198, 165, 104, 0.2);
+}
+
+.worldmap-act-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--gold-hi);
+  margin-bottom: 6px;
+  letter-spacing: 0.04em;
+}
+
+.worldmap-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stage-chip {
+  cursor: pointer;
+  padding: 5px 10px;
+  font-family: var(--font-kr);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #dbd2c2;
+  background: rgba(20, 22, 30, 0.9);
+  border: 1px solid rgba(198, 165, 104, 0.35);
+  transition: border-color 0.12s ease, transform 0.1s ease;
+}
+
+.stage-chip.is-visited:hover {
+  border-color: var(--gold-hi);
+  transform: translateY(-1px);
+}
+
+.stage-chip.is-current {
+  color: #fff6de;
+  background: linear-gradient(180deg, #6b171b 0%, #3d0b0e 100%);
+  border-color: var(--gold-hi);
+  box-shadow: 0 0 12px rgba(241, 220, 177, 0.28);
+}
+
+.stage-chip.is-locked {
+  cursor: not-allowed;
+  opacity: 0.38;
+  border-style: dashed;
 }
 
 /* Floating Touch Joystick (Mobile Only — centered cleanly under touching finger!) */
