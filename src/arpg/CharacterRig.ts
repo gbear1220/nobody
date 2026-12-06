@@ -9,6 +9,7 @@ export type AnimKey =
   | 'run'
   | 'slash_diag'
   | 'slash_horiz'
+  | 'chop_1h'
   | 'chop_jump'
   | 'chop_heavy'
   | 'stab'
@@ -30,6 +31,7 @@ const CLIP_CANDIDATES: Record<AnimKey, string[]> = {
   run: ['Running_A', 'Running_B', 'Walking_A'],
   slash_diag: ['Melee_1H_Attack_Slice_Diagonal', 'Melee_1H_Attack_Slice_Horizontal'],
   slash_horiz: ['Melee_1H_Attack_Slice_Horizontal', 'Melee_1H_Attack_Slice_Diagonal'],
+  chop_1h: ['Melee_1H_Attack_Chop', 'Melee_1H_Attack_Slice_Horizontal'],
   chop_jump: ['Melee_1H_Attack_Jump_Chop', 'Melee_1H_Attack_Chop'],
   chop_heavy: ['Melee_2H_Attack_Chop', 'Melee_1H_Attack_Chop'],
   stab: ['Melee_1H_Attack_Stab', 'Melee_2H_Attack_Stab'],
@@ -90,7 +92,7 @@ export interface SpawnedActor {
   baseScale: number;
   weaponTipLength: number;
   setWeapons(right?: WeaponAssetId, left?: WeaponAssetId): void;
-  play(key: AnimKey, opts?: { loop?: boolean; fade?: number; speed?: number; force?: boolean }): void;
+  play(key: AnimKey, opts?: { loop?: boolean; fade?: number; speed?: number; force?: boolean; startTime?: number }): void;
   triggerHitFlash(duration?: number, jolt?: number): void;
   /** Progress in [0..1] during 360° forward somersault roll, or null when upright */
   setRollPose(progress01: number | null): void;
@@ -406,6 +408,9 @@ export class ArpgAssetBank {
         const speed = (playOpts.speed ?? 1.0) * strideComp;
 
         next.reset();
+        if (playOpts.startTime && playOpts.startTime > 0) {
+          next.time = playOpts.startTime;
+        }
         next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
         next.clampWhenFinished = !loop;
         next.timeScale = speed;

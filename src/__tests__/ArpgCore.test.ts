@@ -113,9 +113,23 @@ describe('NOBODY — Single-Class Melee Warrior Vertical Slice', () => {
       }
     }
 
-    // Verify CC0 Diablo UI borders & real CC0 audio assets exist
-    expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'ui/orb-border.png'))).toBe(true);
-    expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'ui/slot-border.png'))).toBe(true);
+    // Verify CC0 & Painted Gothic UI assets & real CC0 audio assets exist
+    for (const uiFile of [
+      'ui/orb-border.png',
+      'ui/slot-border.png',
+      'ui/iron-plate.jpg',
+      'ui/stone-surface.jpg',
+      'ui/icon-lmb.png',
+      'ui/icon-q.png',
+      'ui/icon-w.png',
+      'ui/icon-e.png',
+      'ui/icon-r.png',
+      'ui/icon-d.png',
+      'ui/icon-f.png',
+      'ui/icon-crest.png',
+    ]) {
+      expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, uiFile)), `Missing UI asset: ${uiFile}`).toBe(true);
+    }
     for (const sfx of ['swish1.wav', 'swish_heavy.wav', 'hit_chop.ogg', 'armor_clang.wav', 'roll_cloth.wav', 'potion_heal.wav', 'colossus_roar.wav', 'dungeon_ambience.ogg']) {
       expect(fs.existsSync(path.join(ARPG_ASSETS_ROOT, 'sfx', sfx)), `Missing CC0 SFX: ${sfx}`).toBe(true);
     }

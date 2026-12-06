@@ -107,15 +107,15 @@ type ClickTarget =
   | { kind: 'point'; x: number; z: number }
   | null;
 
-// Handcrafted crisp SVG icons for Forged Gothic Skill Slots (ZERO raw emojis!)
-const SKILL_ICONS: Record<'LMB' | SkillSlotKey, string> = {
-  LMB: `<svg viewBox="0 0 24 24"><path d="M20.5 3.5L14 5l-7.5 7.5-2-2-1.4 1.4 2.6 2.6-2.7 2.7 1.8 1.8 2.7-2.7 2.6 2.6 1.4-1.4-2-2L17 8l3.5-4.5z"/></svg>`,
-  Q: `<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 1 8.6 6.3l-2.1.7A6.8 6.8 0 0 0 7 7.6L9.4 10H3V3.6l2.4 2.4A9 9 0 0 1 12 3zm9 11.4V21l-2.4-2.4A9 9 0 0 1 3.4 14.7l2.1-.7A6.8 6.8 0 0 0 17 16.4L14.6 14H21z"/></svg>`,
-  W: `<svg viewBox="0 0 24 24"><path d="M12 2l2.2 4.8L19 5l-2.2 4.8L22 12l-5.2 2.2L19 19l-4.8-1.8L12 22l-2.2-4.8L5 19l2.2-4.8L2 12l5.2-2.2L5 5l4.8 1.8L12 2zm0 6.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5z"/></svg>`,
-  E: `<svg viewBox="0 0 24 24"><path d="M3 12l8-7v4.5h9v5h-9V19l-8-7zm15.5-5.5L22 10l-3.5 3.5v-7z"/></svg>`,
-  R: `<svg viewBox="0 0 24 24"><path d="M13 2L4.5 13.5H11L9.5 22 19.5 10.5H13L13 2z"/></svg>`,
-  D: `<svg viewBox="0 0 24 24"><path d="M9 3h6v2l-1 1v2.2l4.2 5.4A4.5 4.5 0 0 1 14.6 21H9.4a4.5 4.5 0 0 1-3.6-7.4L10 8.2V6L9 5V3zm2 9v2H9v2h2v2h2v-2h2v-2h-2v-2h-2z"/></svg>`,
-  F: `<svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 7.7 10.2l-2.2-.7A5.8 5.8 0 1 1 12 6.2V9l5-4-5-4v3z"/></svg>`,
+// Hand-painted grimdark gothic skill icon images (128x128 oil-and-metal artwork!)
+const SKILL_ICON_URLS: Record<'LMB' | SkillSlotKey, string> = {
+  LMB: '/assets/arpg/ui/icon-lmb.png',
+  Q: '/assets/arpg/ui/icon-q.png',
+  W: '/assets/arpg/ui/icon-w.png',
+  E: '/assets/arpg/ui/icon-e.png',
+  R: '/assets/arpg/ui/icon-r.png',
+  D: '/assets/arpg/ui/icon-d.png',
+  F: '/assets/arpg/ui/icon-f.png',
 };
 
 const MUTE_ICON_ON = `<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>`;
@@ -450,6 +450,7 @@ export class ArpgGame {
 
       <section class="arpg-title" id="arpg-title" hidden>
         <div class="title-top">
+          <img class="title-crest" src="/assets/arpg/ui/icon-crest.png" alt="" />
           <span class="title-kicker">FORGOTTEN BONE LORD · ACTION RPG</span>
           <h1 class="title-logo">NOBODY</h1>
           <div class="title-divider"></div>
@@ -491,8 +492,13 @@ export class ArpgGame {
         </div>
 
         <div class="hud-tr">
-          <div class="minimap-frame">
-            <canvas class="minimap" id="arpg-minimap" width="96" height="96" aria-label="던전 지도"></canvas>
+          <div class="minimap-compass">
+            <canvas class="minimap" id="arpg-minimap" width="108" height="108" aria-label="던전 지도"></canvas>
+            <img class="minimap-bezel" src="/assets/arpg/ui/orb-border.png" alt="" />
+            <span class="compass-pip cp-t"></span>
+            <span class="compass-pip cp-r"></span>
+            <span class="compass-pip cp-b"></span>
+            <span class="compass-pip cp-l"></span>
           </div>
           <div class="icon-tools">
             <button type="button" class="tool-btn" id="arpg-mute-btn" aria-label="음소거">${MUTE_ICON_ON}</button>
@@ -564,7 +570,7 @@ export class ArpgGame {
     lmbBtn.className = 'skill-slot';
     lmbBtn.title = '기본 3연타 검격 (좌클릭)';
     lmbBtn.style.setProperty('--slot-col', '#e8dfd0');
-    lmbBtn.innerHTML = `${SKILL_ICONS.LMB}<span class="slot-key">LMB</span>`;
+    lmbBtn.innerHTML = `<img class="slot-art" src="${SKILL_ICON_URLS.LMB}" alt="기본 공격" /><span class="slot-key">LMB</span>`;
     lmbBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -605,7 +611,7 @@ export class ArpgGame {
       btn.title = `${spec.name} — ${spec.subtitle}`;
       btn.style.setProperty('--slot-col', spec.accentHex);
       btn.innerHTML = `
-        ${SKILL_ICONS[key]}
+        <img class="slot-art" src="${SKILL_ICON_URLS[key]}" alt="${spec.name}" />
         <span class="slot-key">${key}</span>
         ${key === 'Q' ? '<span class="slot-subkey">RMB</span>' : ''}
         <span class="slot-cd-mask"></span>
@@ -687,8 +693,9 @@ export class ArpgGame {
         this.lmbDown = true;
         this.handleLeftClickAction();
       } else if (e.button === 2) {
-        // Right-Click Hold = Channeling Q (Bone Whirlwind)!
+        // Right-Click Hold = Instant Cancel into Channeling Q (Bone Whirlwind)!
         this.rmbDown = true;
+        this.swing.active = false;
         this.clickTarget = null;
       }
     });
@@ -703,6 +710,8 @@ export class ArpgGame {
       this.audio.ensureUnlocked();
       if (e.code === 'KeyQ') {
         this.qKeyDown = true;
+        this.swing.active = false;
+        this.clickTarget = null;
       } else if (e.code === 'KeyW' && !e.repeat) {
         this.castSkill('W');
       } else if (e.code === 'KeyE' && !e.repeat) {
@@ -973,15 +982,20 @@ export class ArpgGame {
     const speedMult = this.colossusTimer > 0 ? 1.25 : 1.0;
     const step = this.comboStep;
     this.comboStep = (this.comboStep + 1) % 3;
-    this.comboResetTimer = 1.45;
+    this.comboResetTimer = 1.65;
 
-    const clip: AnimKey = step === 0 ? 'slash_diag' : step === 1 ? 'slash_horiz' : 'chop_jump';
-    const impactTime = (step === 2 ? 0.25 : 0.15) / speedMult;
-    const totalTime = (step === 2 ? 0.64 : 0.48) / speedMult;
-    const animSpeed = (step === 2 ? 1.42 : 1.48) * speedMult;
+    // Verified high-velocity KayKit 1H sword combo (trimmed dead startup + full sweeping follow-through!)
+    //   Step 0: Horizontal Cleave (peak @ 0.30s in 1.367s clip, 19.4 rad/s)
+    //   Step 1: Heavy Overhead Chop (peak @ 0.633s in 1.067s clip, 17.9 rad/s)
+    //   Step 2: Leaping Slam Finisher (peak @ 0.733s in 1.333s clip, 19.5 rad/s)
+    const clip: AnimKey = step === 0 ? 'slash_horiz' : step === 1 ? 'chop_1h' : 'chop_jump';
+    const startTime = step === 0 ? 0.08 : step === 1 ? 0.22 : 0.18;
+    const animSpeed = (step === 0 ? 1.52 : step === 1 ? 1.48 : 1.42) * speedMult;
+    const impactTime = (step === 0 ? 0.16 : step === 1 ? 0.28 : 0.39) / speedMult;
+    const totalTime = (step === 0 ? 0.58 : step === 1 ? 0.56 : 0.74) / speedMult;
 
     this.heroFacing = facing;
-    this.heroActor.play(clip, { loop: false, fade: 0.05, speed: animSpeed, force: true });
+    this.heroActor.play(clip, { loop: false, fade: 0.06, speed: animSpeed, startTime, force: true });
     this.audio.playSwordSwing(step, step === 2);
 
     this.swing = {
@@ -992,7 +1006,7 @@ export class ArpgGame {
       totalTime,
       impactFired: false,
       facing,
-      lungeSpeed: step === 2 ? 3.4 : 2.1,
+      lungeSpeed: step === 2 ? 3.2 : 1.85,
       targetEnemyId,
       targetDestructId,
     };
@@ -1679,8 +1693,12 @@ export class ArpgGame {
       return;
     }
 
-    // 3. Active Q / RMB Channeling: 뼈 휠윈드 (Zero Cooldown Channeling!)
-    const wantWhirlwind = (this.qKeyDown || this.rmbDown) && !this.swing.active;
+    // 3. Active Q / RMB Channeling: 뼈 휠윈드 (Zero-Lag Instant Cancel out of Basic Attack!)
+    const wantWhirlwind = this.qKeyDown || this.rmbDown;
+    if (wantWhirlwind && this.swing.active) {
+      this.swing.active = false;
+      this.clickTarget = null;
+    }
     this.isChannelingWhirlwind = wantWhirlwind;
     if (wantWhirlwind) {
       this.heroActor.play('spin', { loop: true, fade: 0.07, speed: 1.75 });
@@ -2446,47 +2464,116 @@ export class ArpgGame {
     }
   }
 
+  /**
+   * 45° Isometric-Aligned Hero-Centered Radar Minimap!
+   * Rotated by -45° so Screen-UP = Minimap-UP and Screen-RIGHT = Minimap-RIGHT 1:1 with the 3D camera!
+   */
   private drawMinimap(map: CatacombMap): void {
     const ctx = this.minimapCtx;
     const size = this.minimapCanvas.width;
+    const half = size * 0.5;
     ctx.clearRect(0, 0, size, size);
-    const cellPx = size / MAP_COLS;
 
+    ctx.save();
+    // Circular compass clip
+    ctx.beginPath();
+    ctx.arc(half, half, half - 2, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Deep obsidian parchment radar background
+    const bg = ctx.createRadialGradient(half, half, 4, half, half, half);
+    bg.addColorStop(0, '#18151b');
+    bg.addColorStop(1, '#09080c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, size, size);
+
+    // Transform world coordinates -> Hero-centered, rotated +45° to match exact camera screen axes!
+    // Camera is at (+14.5, 19.5, +14.5) looking toward (0,0,0):
+    //   Screen Right = (+X - Z) / sqrt2, Screen Down = (+X + Z) / sqrt2
+    //   => screenX = (dx - dz) * SQRT1_2 * scale, screenY = (dx + dz) * SQRT1_2 * scale
+    const scale = 2.45; // px per world unit
+    const SQRT1_2 = Math.SQRT1_2;
+    const toMini = (wx: number, wz: number): [number, number] => {
+      const dx = wx - this.heroX;
+      const dz = wz - this.heroZ;
+      return [half + (dx - dz) * SQRT1_2 * scale, half + (dx + dz) * SQRT1_2 * scale];
+    };
+
+    // Draw 45° rotated diamond tiles matching the 3D isometric dungeon geometry!
+    const tileR = TILE_SIZE * 0.5 * scale * Math.SQRT2;
     for (let r = 0; r < MAP_ROWS; r++) {
       for (let c = 0; c < MAP_COLS; c++) {
         const code = map.grid[r][c];
         if (code === '.') continue;
+        const wx = (c - MAP_COLS * 0.5 + 0.5) * TILE_SIZE;
+        const wz = (r - MAP_ROWS * 0.5 + 0.5) * TILE_SIZE;
+        const [mx, my] = toMini(wx, wz);
+        if (mx < -tileR || mx > size + tileR || my < -tileR || my > size + tileR) continue;
+
         const seen = this.visitedCells.has(`${c},${r}`);
         ctx.fillStyle =
           code === 'B'
             ? seen
-              ? 'rgba(195, 58, 52, 0.7)'
-              : 'rgba(110, 34, 34, 0.35)'
-            : seen
-              ? 'rgba(168, 152, 122, 0.45)'
-              : 'rgba(95, 92, 104, 0.22)';
-        ctx.fillRect(c * cellPx + 0.5, r * cellPx + 0.5, cellPx - 1, cellPx - 1);
+              ? 'rgba(175, 48, 44, 0.72)'
+              : 'rgba(102, 32, 32, 0.36)'
+            : code === 'W'
+              ? seen
+                ? 'rgba(146, 114, 78, 0.58)'
+                : 'rgba(84, 68, 52, 0.25)'
+              : seen
+                ? 'rgba(138, 128, 112, 0.56)'
+                : 'rgba(78, 76, 86, 0.26)';
+        ctx.beginPath();
+        ctx.moveTo(mx, my - tileR);
+        ctx.lineTo(mx + tileR, my);
+        ctx.lineTo(mx, my + tileR);
+        ctx.lineTo(mx - tileR, my);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(20, 18, 24, 0.65)';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
       }
     }
 
-    // Living enemy party markers
+    // Living enemy party dots
     for (const e of this.enemies) {
       if (e.dead) continue;
-      const mx = (e.x / TILE_SIZE + MAP_COLS * 0.5) * cellPx;
-      const my = (e.z / TILE_SIZE + MAP_ROWS * 0.5) * cellPx;
-      ctx.fillStyle = e.archetype.isBoss ? '#ff3b30' : e.archetype.role === 'healer' ? '#ffe066' : '#e07a52';
+      const [mx, my] = toMini(e.x, e.z);
+      ctx.fillStyle = e.archetype.isBoss ? '#ff3830' : e.archetype.role === 'healer' ? '#ffe066' : '#f0784a';
       ctx.beginPath();
-      ctx.arc(mx, my, e.archetype.isBoss ? 3.2 : 2.0, 0, Math.PI * 2);
+      ctx.arc(mx, my, e.archetype.isBoss ? 4.0 : 2.5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#09080c';
+      ctx.lineWidth = 1;
+      ctx.stroke();
     }
 
-    // Hero dot
-    const hx = (this.heroX / TILE_SIZE + MAP_COLS * 0.5) * cellPx;
-    const hy = (this.heroZ / TILE_SIZE + MAP_ROWS * 0.5) * cellPx;
-    ctx.fillStyle = '#ffffff';
+    // Hero facing vision arrow in exact screen orientation!
+    const fdx = Math.sin(this.heroFacing);
+    const fdz = Math.cos(this.heroFacing);
+    const screenAng = Math.atan2((fdx + fdz) * SQRT1_2, (fdx - fdz) * SQRT1_2);
+    ctx.save();
+    ctx.translate(half, half);
+    ctx.rotate(screenAng);
+    ctx.fillStyle = 'rgba(235, 198, 115, 0.26)';
     ctx.beginPath();
-    ctx.arc(hx, hy, 3.0, 0, Math.PI * 2);
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 18, -0.45, 0.45);
+    ctx.closePath();
     ctx.fill();
+    // Crisp white-gold player arrowhead
+    ctx.fillStyle = '#fff5dc';
+    ctx.beginPath();
+    ctx.moveTo(6.5, 0);
+    ctx.lineTo(-4.5, -4);
+    ctx.lineTo(-2.5, 0);
+    ctx.lineTo(-4.5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
   }
 
   private drawWorldEnemyHpBars(): void {
