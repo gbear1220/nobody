@@ -1,0 +1,819 @@
+:root {
+  --bg-dark: #10141d;
+  --panel-bg: rgba(16, 20, 30, 0.72);
+  --panel-border: rgba(232, 206, 152, 0.26);
+  --gold: #f5cc66;
+  --crimson: #e0323c;
+  --text-main: #f3efe6;
+  --text-muted: rgba(243, 239, 230, 0.68);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#game-root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-dark);
+  color: var(--text-main);
+  font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  user-select: none;
+  touch-action: none;
+}
+
+#game-root {
+  position: relative;
+}
+
+.arpg-canvas,
+.arpg-fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.arpg-fx-canvas {
+  pointer-events: none;
+  z-index: 2;
+}
+
+.arpg-ui {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+/* --- Loading --- */
+.arpg-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 10px;
+  text-align: center;
+  background: radial-gradient(circle at 50% 45%, #1d2436, #0d1018 75%);
+  pointer-events: auto;
+}
+
+.arpg-loading[hidden] {
+  display: none;
+}
+
+.loading-crest {
+  font-size: 44px;
+  color: var(--gold);
+  animation: pulseCrest 1.4s ease-in-out infinite;
+}
+
+@keyframes pulseCrest {
+  0%, 100% { opacity: 0.55; transform: scale(0.95); }
+  50% { opacity: 1; transform: scale(1.06); }
+}
+
+/* --- Ultra-Minimal Title Screen --- */
+.arpg-title {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: calc(24px + var(--safe-t)) 16px calc(28px + var(--safe-b));
+  background: linear-gradient(180deg, rgba(11, 14, 22, 0.72) 0%, transparent 32%, transparent 56%, rgba(11, 14, 22, 0.86) 100%);
+  pointer-events: none;
+}
+
+.arpg-title[hidden] {
+  display: none;
+}
+
+.title-top {
+  text-align: center;
+}
+
+.title-kicker {
+  display: inline-block;
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  color: var(--gold);
+  opacity: 0.9;
+  margin-bottom: 4px;
+}
+
+.title-logo {
+  margin: 0;
+  font-size: clamp(34px, 6.2vw, 56px);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: #fff6e0;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.75), 0 0 24px rgba(245, 204, 102, 0.25);
+}
+
+.title-bottom {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  pointer-events: auto;
+}
+
+.class-picker {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.class-card {
+  appearance: none;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(16, 20, 32, 0.76);
+  backdrop-filter: blur(8px);
+  color: var(--text-main);
+  border-radius: 14px;
+  padding: 12px 10px;
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.class-card strong {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.class-card span {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.3;
+}
+
+.class-card[aria-pressed='true'] {
+  border-color: var(--cls-accent, var(--gold));
+  background: rgba(28, 34, 52, 0.92);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--cls-accent, var(--gold)) 38%, transparent);
+  transform: translateY(-2px);
+}
+
+.play-cta {
+  appearance: none;
+  border: 1.5px solid rgba(255, 224, 140, 0.65);
+  background: linear-gradient(180deg, #d84336, #961d24);
+  color: #fff9eb;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 13px 44px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(150, 29, 36, 0.45);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.play-cta:hover {
+  filter: brightness(1.1);
+}
+
+.play-cta:active {
+  transform: scale(0.97);
+}
+
+.ghost-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+  font-size: 14px;
+  font-weight: 700;
+  padding: 11px 26px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+/* --- Minimalist In-Game HUD --- */
+.arpg-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.arpg-hud[hidden] {
+  display: none;
+}
+
+.hud-tl {
+  position: absolute;
+  top: calc(12px + var(--safe-t));
+  left: calc(12px + var(--safe-l));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Classic Diablo Crimson HP Globe */
+.hp-globe {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 2px solid rgba(245, 204, 102, 0.55);
+  background: radial-gradient(circle at 35% 30%, #2d141b, #14080c);
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), inset 0 0 12px rgba(0, 0, 0, 0.65);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.hp-liquid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  background: linear-gradient(180deg, #ff5656 0%, #c91c28 55%, #750a14 100%);
+  transition: height 0.14s ease-out;
+}
+
+.hp-globe::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 11px;
+  width: 14px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.34);
+  transform: rotate(-28deg);
+}
+
+.hp-value {
+  position: relative;
+  z-index: 1;
+  font-size: 14px;
+  font-weight: 900;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.hud-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(6px);
+  border-radius: 11px;
+  padding: 6px 10px;
+}
+
+.zone-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #f6e7c4;
+  white-space: nowrap;
+}
+
+.meta-row {
+  display: flex;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.meta-gold b {
+  color: var(--gold);
+}
+
+.meta-kills b {
+  color: #e6eefc;
+}
+
+.soul-bar {
+  width: 128px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.soul-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #62c4ff, #c97bff);
+  transition: width 0.2s ease-out;
+}
+
+/* Top-Right Minimap & Tiny Tool Icons */
+.hud-tr {
+  position: absolute;
+  top: calc(12px + var(--safe-t));
+  right: calc(12px + var(--safe-r));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.minimap {
+  width: 78px;
+  height: 78px;
+  border-radius: 10px;
+  background: rgba(12, 16, 26, 0.72);
+  border: 1px solid var(--panel-border);
+  backdrop-filter: blur(4px);
+}
+
+.icon-tools {
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.tool-btn {
+  appearance: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--panel-bg);
+  color: var(--text-main);
+  font-size: 13px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+/* Boss HP Bar (only shown during Boss fights) */
+.boss-bar {
+  position: absolute;
+  top: calc(14px + var(--safe-t));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 52vw);
+  text-align: center;
+}
+
+.boss-bar[hidden] {
+  display: none;
+}
+
+.boss-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffe7b8;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+  margin-bottom: 4px;
+}
+
+.boss-track {
+  height: 10px;
+  border-radius: 99px;
+  background: rgba(12, 8, 14, 0.85);
+  border: 1px solid rgba(255, 198, 120, 0.48);
+  overflow: hidden;
+}
+
+.boss-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #c9202e, #ff6c38);
+  transition: width 0.12s ease-out;
+}
+
+/* Zone / Boss Entry Banner */
+.zone-banner {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  padding: 10px 24px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, transparent, rgba(14, 17, 28, 0.86) 18%, rgba(14, 17, 28, 0.86) 82%, transparent);
+  border-top: 1px solid rgba(245, 204, 102, 0.35);
+  border-bottom: 1px solid rgba(245, 204, 102, 0.35);
+  white-space: nowrap;
+}
+
+.zone-banner[hidden] {
+  display: none;
+}
+
+.zone-banner strong {
+  display: block;
+  font-size: clamp(18px, 3vw, 24px);
+  color: #fff2d2;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+}
+
+.zone-banner span {
+  font-size: 12px;
+  color: var(--gold);
+}
+
+/* Contextual Diablo Loot Compare Pill (auto-hides when away from drops) */
+.loot-pill {
+  position: absolute;
+  bottom: calc(86px + var(--safe-b));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgba(14, 18, 28, 0.92);
+  border: 1.5px solid var(--rar-col, var(--gold));
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+  max-width: calc(100vw - 24px);
+}
+
+.loot-pill[hidden] {
+  display: none;
+}
+
+.loot-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.loot-rar {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--rar-col, var(--gold));
+}
+
+.loot-info strong {
+  font-size: 13px;
+  color: #fff;
+}
+
+.loot-info em.up {
+  color: #6dff8a;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.loot-info em.dn {
+  color: #ff6e75;
+  font-style: normal;
+  font-weight: 800;
+}
+
+.loot-equip-btn {
+  appearance: none;
+  border: 1px solid var(--rar-col, var(--gold));
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 8px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.loot-equip-btn kbd {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.45);
+  margin-left: 4px;
+}
+
+/* Bottom Minimal Action Bar */
+.hud-bottom {
+  position: absolute;
+  left: calc(14px + var(--safe-l));
+  right: calc(14px + var(--safe-r));
+  bottom: calc(14px + var(--safe-b));
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.weapon-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--panel-bg);
+  border: 1px solid color-mix(in srgb, var(--rar-col, #ddd) 55%, transparent);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+}
+
+.wp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rar-col, #eee);
+  box-shadow: 0 0 8px var(--rar-col, #eee);
+}
+
+.weapon-badge strong {
+  color: #fff;
+  font-weight: 700;
+}
+
+.weapon-badge em {
+  color: var(--gold);
+  font-style: normal;
+  font-weight: 800;
+}
+
+.action-dock {
+  display: flex;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.act-btn {
+  position: relative;
+  appearance: none;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 2px solid rgba(245, 204, 102, 0.45);
+  background: radial-gradient(circle at 35% 30%, rgba(42, 48, 72, 0.92), rgba(16, 20, 32, 0.92));
+  color: #fff;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  transition: transform 0.1s ease, filter 0.14s ease;
+}
+
+.act-btn:active {
+  transform: scale(0.92);
+}
+
+.act-btn.on-cd {
+  filter: grayscale(0.75) brightness(0.65);
+}
+
+.ult-btn.ready {
+  border-color: #ff9a38;
+  box-shadow: 0 0 18px rgba(255, 132, 46, 0.58), 0 6px 18px rgba(0, 0, 0, 0.55);
+}
+
+.act-icon {
+  font-size: 22px;
+}
+
+.act-key {
+  position: absolute;
+  bottom: -6px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(12, 16, 24, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.act-cd {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  font-weight: 900;
+  text-shadow: 0 2px 6px #000;
+}
+
+/* Floating Touch Joystick (hidden unless active touch drag!) */
+.joy-base {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 96px;
+  height: 96px;
+  margin-left: -48px;
+  margin-top: -48px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.joy-base.active {
+  opacity: 1;
+}
+
+.joy-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 40px;
+  height: 40px;
+  margin-left: -20px;
+  margin-top: -20px;
+  border-radius: 50%;
+  background: rgba(245, 204, 102, 0.72);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* --- Modals (Upgrade / Pause / End) --- */
+.arpg-modal {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 10, 16, 0.72);
+  backdrop-filter: blur(6px);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  pointer-events: auto;
+}
+
+.arpg-modal[hidden] {
+  display: none;
+}
+
+.modal-box {
+  width: min(560px, 100%);
+  background: rgba(18, 22, 34, 0.95);
+  border: 1.5px solid rgba(245, 204, 102, 0.42);
+  border-radius: 18px;
+  padding: 22px 18px;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
+}
+
+.modal-kicker {
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  color: var(--gold);
+}
+
+.modal-box h2 {
+  margin: 6px 0 16px;
+  font-size: 22px;
+  color: #fff6e0;
+}
+
+.upg-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.upg-card {
+  appearance: none;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  background: rgba(28, 34, 52, 0.88);
+  color: var(--text-main);
+  border-radius: 14px;
+  padding: 12px 10px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.upg-card:hover {
+  border-color: var(--upg-accent, var(--gold));
+  transform: translateY(-2px);
+}
+
+.upg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.upg-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--upg-accent, var(--gold));
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.upg-key {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.upg-card strong {
+  font-size: 14px;
+}
+
+.upg-card p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--text-muted);
+  flex: 1;
+}
+
+.upg-stars {
+  font-size: 12px;
+  color: var(--gold);
+  letter-spacing: 2px;
+}
+
+.end-stats {
+  margin: 0 0 18px;
+  font-size: 14px;
+  color: var(--text-muted);
+}
+
+.end-stats b {
+  color: #fff;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* --- Responsive: Mobile Portrait / Touch Devices --- */
+@media (pointer: coarse), (max-width: 680px) {
+  .act-key,
+  .upg-key,
+  .loot-equip-btn kbd {
+    display: none;
+  }
+
+  .class-picker {
+    gap: 8px;
+  }
+
+  .class-card {
+    padding: 10px 6px;
+  }
+
+  .class-card strong {
+    font-size: 14px;
+  }
+
+  .class-card span {
+    font-size: 10px;
+  }
+
+  .hp-globe {
+    width: 50px;
+    height: 50px;
+  }
+
+  .zone-label {
+    font-size: 11px;
+  }
+
+  .soul-bar {
+    width: 96px;
+  }
+
+  .minimap {
+    width: 64px;
+    height: 64px;
+  }
+
+  .boss-bar {
+    top: calc(78px + var(--safe-t));
+    width: min(300px, 84vw);
+  }
+
+  .upg-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .weapon-badge strong {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
