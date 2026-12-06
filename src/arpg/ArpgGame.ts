@@ -141,6 +141,8 @@ interface WhirlwindComputedStats {
   visuals: WhirlwindMutationVisuals;
 }
 
+type InspectKey = 'hp' | 'ww' | 'd' | 'f' | `ess:${number}` | null;
+
 type ClickTarget =
   | { kind: 'destruct'; id: number }
   | { kind: 'essence'; id: number }
@@ -296,7 +298,9 @@ export class ArpgGame {
   private minimapCtx!: CanvasRenderingContext2D;
   private hpFillEl!: HTMLElement;
   private hpNumEl!: HTMLElement;
+  private hpOrbBtn!: HTMLButtonElement;
   private wwSlotBtn!: HTMLButtonElement;
+  private wwStagePipEl!: HTMLElement;
   private potionBtn!: HTMLButtonElement;
   private potionMaskEl!: HTMLElement;
   private potionCdEl!: HTMLElement;
@@ -304,7 +308,9 @@ export class ArpgGame {
   private rollMaskEl!: HTMLElement;
   private rollCdEl!: HTMLElement;
   private essenceRackEl!: HTMLElement;
-  private stagePlaqueEl!: HTMLElement;
+  private inspectPopupEl!: HTMLElement;
+  private activeInspect: InspectKey = null;
+  private activeInspectAnchor: HTMLElement | null = null;
   private bannerEl!: HTMLElement;
   private bannerTimer = 0;
   private modalEl!: HTMLElement;
@@ -487,22 +493,22 @@ export class ArpgGame {
           <div class="title-sub">아이템 없는 순수 진화 — 쌍도끼 회전에서 대재앙 폭풍까지</div>
         </div>
         <div class="title-bottom">
-          <div class="title-key-hint">
+          <div class="title-key-hint soul-panel">
             <span><b>좌클릭</b> 이동 · 오브젝트 파괴</span>
             <span><b>우클릭 / Q</b> 쌍도끼 휠윈드 (이동 중 즉시 발동)</span>
             <span><b>D</b> 영혼 회복</span>
             <span><b>F</b> 360° 구르기</span>
-            <span><b>DNA 정수</b> 모험가 처치 → 휠윈드 단계 진화</span>
+            <span><b>아이콘 클릭</b> 스킬·정수 상세 수치 확인</span>
           </div>
           <button type="button" class="play-cta" id="arpg-start-btn">지하묘역 각성</button>
         </div>
       </section>
 
       <section class="arpg-hud" id="arpg-hud" hidden>
-        <div class="hud-tl">
+        <div class="hud-tl soul-panel">
           <div class="room-head">
             <div class="room-title" id="arpg-room-title">지하묘역 초입</div>
-            <span class="hero-tier-badge" id="arpg-tier-badge">Lv.1 쌍도끼 해골</span>
+            <span class="hero-tier-badge" id="arpg-tier-badge">Lv.1 · 0단계</span>
           </div>
           <div class="status-row">
             <span>금화 <b id="arpg-gold">0</b></span>
@@ -512,7 +518,7 @@ export class ArpgGame {
           <div class="duo-strip" id="arpg-duo-strip"></div>
         </div>
 
-        <div class="target-plate" id="arpg-target-plate" hidden>
+        <div class="target-plate soul-panel" id="arpg-target-plate" hidden>
           <div class="target-head">
             <span class="target-name" id="arpg-target-name"></span>
             <span class="target-role" id="arpg-target-role"></span>
@@ -526,7 +532,6 @@ export class ArpgGame {
         <div class="hud-tr">
           <div class="minimap-compass">
             <canvas class="minimap" id="arpg-minimap" width="104" height="104" aria-label="던전 지도"></canvas>
-            <img class="minimap-bezel" src="/assets/arpg/ui/orb-border.png" alt="" />
             <span class="compass-pip cp-t"></span>
             <span class="compass-pip cp-r"></span>
             <span class="compass-pip cp-b"></span>
@@ -540,34 +545,37 @@ export class ArpgGame {
 
         <div class="zone-banner" id="arpg-banner" hidden></div>
 
+        <div class="inspect-popup soul-panel" id="arpg-inspect-popup" hidden></div>
+
         <div class="joy-base" id="arpg-joy-base"><div class="joy-knob" id="arpg-joy-knob"></div></div>
 
         <div class="hud-bottom">
-          <div class="hp-orb-wrap" aria-label="생명력">
+          <button type="button" class="hp-orb-wrap" id="arpg-hp-orb" aria-label="생명력 상태 확인">
             <div class="hp-orb-glass">
               <div class="hp-liquid" id="arpg-hp-fill"></div>
               <div class="hp-orb-shine"></div>
             </div>
-            <img class="hp-orb-frame" src="/assets/arpg/ui/orb-border.png" alt="" />
+            <img class="hp-orb-statue" src="/assets/arpg/ui/bone-dragon-orb.png" alt="" />
             <div class="hp-orb-text"><span id="arpg-hp-num">240</span><small>HP</small></div>
-          </div>
+          </button>
 
-          <div class="skill-dock" id="arpg-skill-dock">
-            <button type="button" class="skill-slot" id="arpg-slot-ww" title="주력기: 쌍도끼 휠윈드 (우클릭 / Q 유지)">
+          <div class="skill-dock soul-panel" id="arpg-skill-dock">
+            <button type="button" class="skill-slot primary-slot" id="arpg-slot-ww" aria-label="쌍도끼 휠윈드 상세">
               <img class="slot-art" src="/assets/arpg/ui/icon-q.png" alt="쌍도끼 휠윈드" />
               <span class="slot-key">RMB</span>
+              <span class="slot-stage-pip" id="arpg-ww-stage">0단</span>
             </button>
 
             <div class="dock-sep"></div>
 
-            <button type="button" class="skill-slot" id="arpg-slot-d" title="영혼 회복 물약 (D)">
+            <button type="button" class="skill-slot" id="arpg-slot-d" aria-label="영혼 회복 상세">
               <img class="slot-art" src="/assets/arpg/ui/icon-d.png" alt="영혼 회복" />
               <span class="slot-key">D</span>
               <span class="slot-cd-mask" id="arpg-d-mask"></span>
               <span class="slot-cd-text" id="arpg-d-cd"></span>
             </button>
 
-            <button type="button" class="skill-slot" id="arpg-slot-f" title="360° 회피 구르기 (F)">
+            <button type="button" class="skill-slot" id="arpg-slot-f" aria-label="360° 구르기 상세">
               <img class="slot-art" src="/assets/arpg/ui/icon-f.png" alt="구르기" />
               <span class="slot-key">F</span>
               <span class="slot-cd-mask" id="arpg-f-mask"></span>
@@ -576,10 +584,8 @@ export class ArpgGame {
 
             <div class="dock-sep"></div>
 
-            <div class="essence-rack" id="arpg-essence-rack" aria-label="휠윈드 DNA 정수 소켓"></div>
+            <div class="essence-rack" id="arpg-essence-rack" aria-label="휠윈드 부가 정수 6칸"></div>
           </div>
-
-          <div class="weapon-plaque" id="arpg-stage-plaque"></div>
         </div>
       </section>
 
@@ -605,7 +611,9 @@ export class ArpgGame {
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
     this.hpFillEl = this.uiEl.querySelector('#arpg-hp-fill')!;
     this.hpNumEl = this.uiEl.querySelector('#arpg-hp-num')!;
+    this.hpOrbBtn = this.uiEl.querySelector('#arpg-hp-orb')!;
     this.wwSlotBtn = this.uiEl.querySelector('#arpg-slot-ww')!;
+    this.wwStagePipEl = this.uiEl.querySelector('#arpg-ww-stage')!;
     this.potionBtn = this.uiEl.querySelector('#arpg-slot-d')!;
     this.potionMaskEl = this.uiEl.querySelector('#arpg-d-mask')!;
     this.potionCdEl = this.uiEl.querySelector('#arpg-d-cd')!;
@@ -613,17 +621,26 @@ export class ArpgGame {
     this.rollMaskEl = this.uiEl.querySelector('#arpg-f-mask')!;
     this.rollCdEl = this.uiEl.querySelector('#arpg-f-cd')!;
     this.essenceRackEl = this.uiEl.querySelector('#arpg-essence-rack')!;
-    this.stagePlaqueEl = this.uiEl.querySelector('#arpg-stage-plaque')!;
+    this.inspectPopupEl = this.uiEl.querySelector('#arpg-inspect-popup')!;
     this.bannerEl = this.uiEl.querySelector('#arpg-banner')!;
     this.modalEl = this.uiEl.querySelector('#arpg-modal')!;
     this.muteBtnEl = this.uiEl.querySelector('#arpg-mute-btn')!;
 
+    this.hpOrbBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio.playUiClick();
+      this.toggleInspectPopup('hp', this.hpOrbBtn);
+    });
+
+    // Desktop click on skill slots opens Soulslike Detail Popup; Mobile touch triggers skill directly!
     this.wwSlotBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
       e.stopPropagation();
       this.audio.ensureUnlocked();
-      this.qKeyDown = true;
-      this.destructChop.active = false;
+      if (e.pointerType === 'touch') {
+        e.preventDefault();
+        this.qKeyDown = true;
+        this.destructChop.active = false;
+      }
     });
     const stopWw = () => {
       this.qKeyDown = false;
@@ -631,20 +648,43 @@ export class ArpgGame {
     this.wwSlotBtn.addEventListener('pointerup', stopWw);
     this.wwSlotBtn.addEventListener('pointerleave', stopWw);
     this.wwSlotBtn.addEventListener('pointercancel', stopWw);
+    this.wwSlotBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (e.detail === 0) return;
+      this.audio.playUiClick();
+      this.toggleInspectPopup('ww', this.wwSlotBtn);
+    });
 
     this.potionBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
       e.stopPropagation();
       this.audio.ensureUnlocked();
-      this.castPotion();
+      if (e.pointerType === 'touch') {
+        e.preventDefault();
+        this.castPotion();
+      }
+    });
+    this.potionBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio.playUiClick();
+      this.toggleInspectPopup('d', this.potionBtn);
     });
 
     this.rollBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
       e.stopPropagation();
       this.audio.ensureUnlocked();
-      this.castRoll();
+      if (e.pointerType === 'touch') {
+        e.preventDefault();
+        this.castRoll();
+      }
     });
+    this.rollBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.audio.playUiClick();
+      this.toggleInspectPopup('f', this.rollBtn);
+    });
+
+    this.inspectPopupEl.addEventListener('mousedown', (e) => e.stopPropagation());
+    this.inspectPopupEl.addEventListener('click', (e) => e.stopPropagation());
 
     this.uiEl.querySelector('#arpg-start-btn')!.addEventListener('click', () => {
       this.audio.ensureUnlocked();
@@ -690,6 +730,7 @@ export class ArpgGame {
     // Use native mousedown/mouseup for PC mouse so chorded inputs (Hold LMB -> Press RMB!) ALWAYS fire immediately!
     canvas.addEventListener('mousedown', (e) => {
       if (this.mode !== 'play') return;
+      this.closeInspectPopup();
       this.audio.ensureUnlocked();
       this.updateCursorRaycast(e.clientX, e.clientY);
 
@@ -733,7 +774,12 @@ export class ArpgGame {
       if (this.mode !== 'play') return;
       this.audio.ensureUnlocked();
 
+      if (e.code === 'Escape') {
+        this.closeInspectPopup();
+        return;
+      }
       if (e.code === 'KeyQ') {
+        this.closeInspectPopup();
         this.qKeyDown = true;
         this.destructChop.active = false;
       } else if (e.code === 'KeyD' && !e.repeat) {
@@ -864,7 +910,8 @@ export class ArpgGame {
     this.heroFacing = Math.PI * 0.75;
     this.heroActor.root.position.set(this.heroX, 0, this.heroZ);
     this.heroActor.root.rotation.y = this.heroFacing;
-    this.heroActor.play('awaken', { loop: false, fade: 0, speed: 1.35 });
+    // Start immediately standing ready in idle pose (NO lying-down awaken motion!)
+    this.heroActor.play('idle', { loop: true, fade: 0 });
     this.scene.add(this.heroActor.root);
 
     this.heroMaxHp = HERO_BASE_STATS.maxHp;
@@ -950,8 +997,8 @@ export class ArpgGame {
 
     this.updateFogOfWar(map);
     this.drawMinimap(map);
+    this.closeInspectPopup();
     this.renderEssenceRack();
-    this.updateStagePlaque();
     this.refreshTierBadge();
     this.showBanner('잊혀진 지하묘역', '좌클릭 이동 · 우클릭 휠윈드로 모험가를 처치하고 진화하라');
     this.mode = 'play';
@@ -1128,6 +1175,8 @@ export class ArpgGame {
     const meta = DNA_FAMILY_META[family];
 
     this.mode = 'modal';
+    this.closeInspectPopup();
+    this.audio.updateWhirlwindAudio(false, 1, 0);
     this.lmbDown = false;
     this.rmbDown = false;
     this.qKeyDown = false;
@@ -1159,7 +1208,7 @@ export class ArpgGame {
 
     this.modalEl.hidden = false;
     this.modalEl.innerHTML = `
-      <div class="modal-card">
+      <div class="modal-card soul-panel">
         <div class="modal-kicker" style="color:${meta.colorHex}">${meta.label} 흡수</div>
         <h2>휠윈드 DNA 진화 각인</h2>
         <p>정수를 각인할수록 쌍도끼 휠윈드에 새로운 시각 효과와 전투 특성이 추가됩니다.</p>
@@ -1193,7 +1242,6 @@ export class ArpgGame {
     this.mode = 'play';
 
     this.renderEssenceRack();
-    this.updateStagePlaque();
     this.refreshTierBadge();
 
     this.audio.playEssenceChime(true);
@@ -1217,19 +1265,29 @@ export class ArpgGame {
     let html = '';
     for (let i = 0; i < 6; i++) {
       const sock = this.essenceSockets[i];
+      const selected = this.activeInspect === `ess:${i}`;
       if (sock) {
         const def = ESSENCE_POOL[sock.id];
         html += `
-          <div class="essence-socket filled" style="--ess-col:${def.accentHex}" title="${def.name} (★${sock.rank}) — ${def.rankDesc[sock.rank - 1]}">
+          <button type="button" class="essence-socket filled ${selected ? 'selected' : ''}" data-ess-idx="${i}" style="--ess-col:${def.accentHex}" aria-label="${def.name} 상세">
             <img src="${def.iconUrl}" alt="${def.name}" />
-            <span class="essence-rank-badge">${sock.rank}</span>
-          </div>
+            <span class="essence-rank-badge">★${sock.rank}</span>
+          </button>
         `;
       } else {
-        html += `<div class="essence-socket" title="빈 DNA 정수 소켓 (모험가 처치 후 각인)"></div>`;
+        html += `<button type="button" class="essence-socket empty ${selected ? 'selected' : ''}" data-ess-idx="${i}" aria-label="빈 정수 소켓 ${i + 1}"></button>`;
       }
     }
     this.essenceRackEl.innerHTML = html;
+
+    this.essenceRackEl.querySelectorAll<HTMLButtonElement>('[data-ess-idx]').forEach((btn) => {
+      const idx = Number(btn.dataset.essIdx);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.audio.playUiClick();
+        this.toggleInspectPopup(`ess:${idx}`, btn);
+      });
+    });
 
     const duos = this.getActiveDuos();
     this.duoStripEl.innerHTML = duos
@@ -1240,47 +1298,228 @@ export class ArpgGame {
       .join('');
   }
 
-  private updateStagePlaque(): void {
+  private toggleInspectPopup(key: Exclude<InspectKey, null>, anchorEl: HTMLElement): void {
+    if (this.activeInspect === key && !this.inspectPopupEl.hidden) {
+      this.closeInspectPopup();
+      return;
+    }
+    this.activeInspect = key;
+    this.activeInspectAnchor = anchorEl;
+    this.renderInspectPopup();
+  }
+
+  private closeInspectPopup(): void {
+    this.activeInspect = null;
+    this.activeInspectAnchor = null;
+    this.inspectPopupEl.hidden = true;
+    this.syncSelectedSlotStyles();
+  }
+
+  private syncSelectedSlotStyles(): void {
+    this.wwSlotBtn.classList.toggle('selected', this.activeInspect === 'ww');
+    this.potionBtn.classList.toggle('selected', this.activeInspect === 'd');
+    this.rollBtn.classList.toggle('selected', this.activeInspect === 'f');
+    this.essenceRackEl.querySelectorAll<HTMLElement>('[data-ess-idx]').forEach((el) => {
+      el.classList.toggle('selected', this.activeInspect === `ess:${el.dataset.essIdx}`);
+    });
+  }
+
+  private renderInspectPopup(): void {
+    if (!this.activeInspect) {
+      this.inspectPopupEl.hidden = true;
+      this.syncSelectedSlotStyles();
+      return;
+    }
+
     const stats = this.getWhirlwindStats();
     const st = getWhirlwindStage(stats.evolutionPower);
-    const dmgVal = Math.round(this.getBaseDamage() * stats.dmgMult);
-    const rpmPct = Math.round(stats.spinRateMult * 100);
+    let accent = '#c6a568';
+    let bodyHtml = '';
 
-    const activeListHtml =
-      this.essenceSockets.length === 0
-        ? `<div class="wt-passive-title">✦ 순수 쌍도끼 회전</div><div>아직 추가 이펙트 없음 · 모험가를 처치해 DNA 정수를 흡수하면 휠윈드가 단계별로 진화합니다.</div>`
-        : this.essenceSockets
-            .map((s) => {
-              const def = ESSENCE_POOL[s.id];
-              return `<div class="wt-passive-title" style="color:${def.accentHex}">✦ ${def.name} ${'★'.repeat(s.rank)}</div><div>${def.rankDesc[s.rank - 1]}</div>`;
-            })
-            .join('');
+    if (this.activeInspect === 'ww') {
+      accent = st.accentHex;
+      const tickDmg = Math.max(5, Math.round(this.getBaseDamage() * 0.38 * stats.dmgMult));
+      const critChancePct = Math.round((HERO_DUAL_AXE_LOADOUT.baseCrit + stats.critBonus) * 100);
+      const hitsPerSec = 1 / stats.tickInterval;
+      const avgMult = 1 + (critChancePct / 100) * (stats.critDmgMult - 1);
+      const estDps = Math.round(tickDmg * hitsPerSec * avgMult);
+      const rpmPct = Math.round(stats.spinRateMult * 100);
+      const movePct = Math.round(stats.moveSpeedMult * 100);
+      const drPct = Math.round(stats.damageReduction * 100);
 
-    this.stagePlaqueEl.style.setProperty('--rar-col', st.accentHex);
-    this.stagePlaqueEl.innerHTML = `
-      <div class="weapon-icon-box"><img src="/assets/arpg/ui/icon-q.png" alt="${st.name}" /></div>
-      <div class="weapon-meta">
-        <span class="weapon-plaque-tag">휠윈드 ${st.stage}단계 진화</span>
-        <span class="weapon-plaque-name">${st.name}</span>
-        <span class="weapon-plaque-stat">반경 <b>${stats.radius.toFixed(1)}m</b> · 회전 <b>${rpmPct}%</b></span>
-      </div>
-      <div class="weapon-tooltip">
-        <div class="wt-head">
-          <img src="/assets/arpg/ui/icon-q.png" alt="${st.name}" />
-          <div>
-            <div class="weapon-plaque-tag">STAGE ${st.stage} · ${st.subtitle}</div>
-            <div class="weapon-plaque-name">${st.name}</div>
-            <div class="weapon-plaque-stat">위력 <b>${dmgVal}</b> · 반경 <b>${stats.radius.toFixed(1)}m</b> · 속도 <b>${rpmPct}%</b></div>
+      const essRows =
+        this.essenceSockets.length === 0
+          ? `<div class="pop-essence-row"><b style="color:var(--bone-dim)">각인된 정수 없음</b><span>모험가 처치 후 흡수</span></div>`
+          : this.essenceSockets
+              .map((s) => {
+                const def = ESSENCE_POOL[s.id];
+                return `<div class="pop-essence-row"><b style="color:${def.accentHex}">${def.name} ${'★'.repeat(s.rank)}</b><span>${def.shortTag}</span></div>`;
+              })
+              .join('');
+
+      const duoRows =
+        stats.activeDuos.length > 0
+          ? `<div class="pop-section-title">활성 DNA 공명 시너지</div><div class="pop-essence-list">${stats.activeDuos
+              .map((d) => `<div class="pop-essence-row"><b style="color:${d.accentHex}">✦ ${d.name}</b><span>${d.desc}</span></div>`)
+              .join('')}</div>`
+          : '';
+
+      bodyHtml = `
+        <div class="pop-head">
+          <img class="pop-icon" src="/assets/arpg/ui/icon-q.png" alt="쌍도끼 휠윈드" />
+          <div class="pop-title-col">
+            <div class="pop-kicker">주력기 · ${st.stage}단계 진화 · RMB / Q 유지</div>
+            <div class="pop-title">${st.name}</div>
+            <div class="pop-sub">${st.subtitle}</div>
           </div>
+          <button type="button" class="pop-close" id="arpg-pop-close" aria-label="닫기">×</button>
         </div>
-        <div class="wt-body">${activeListHtml}</div>
-      </div>
-    `;
+        <div class="pop-stats">
+          <div class="pop-stat-box"><span class="pop-stat-label">틱당 피해 (치명 시)</span><span class="pop-stat-val">${tickDmg} (${Math.round(tickDmg * stats.critDmgMult)})</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">초당 타격 / 예상 DPS</span><span class="pop-stat-val">${hitsPerSec.toFixed(1)}회 · ${estDps}</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">회전 반경 / 회전 속도</span><span class="pop-stat-val">${stats.radius.toFixed(2)}m · ${rpmPct}%</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">치명타 확률 / 배율</span><span class="pop-stat-val">${critChancePct}% · ×${stats.critDmgMult.toFixed(2)}</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">회전 중 이동속도</span><span class="pop-stat-val">${movePct}%</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">피해 감소 / 적중 흡혈</span><span class="pop-stat-val">${drPct}% · +${stats.leechPerHit.toFixed(1)} HP</span></div>
+        </div>
+        <div class="pop-section-title">적용 중인 부가 정수 (${this.essenceSockets.length}/6)</div>
+        <div class="pop-essence-list">${essRows}</div>
+        ${duoRows}
+      `;
+    } else if (this.activeInspect === 'd') {
+      accent = '#e34852';
+      const healAmt = Math.round(this.heroMaxHp * 0.45);
+      const statusStr = this.potionCd > 0 ? `대기 중 (${this.potionCd.toFixed(1)}초)` : '사용 가능';
+      bodyHtml = `
+        <div class="pop-head">
+          <img class="pop-icon" src="/assets/arpg/ui/icon-d.png" alt="영혼 회복" />
+          <div class="pop-title-col">
+            <div class="pop-kicker">생존 스킬 · 단축키 [D]</div>
+            <div class="pop-title">영혼 회복 물약</div>
+            <div class="pop-sub">${statusStr}</div>
+          </div>
+          <button type="button" class="pop-close" id="arpg-pop-close" aria-label="닫기">×</button>
+        </div>
+        <div class="pop-stats">
+          <div class="pop-stat-box"><span class="pop-stat-label">즉시 회복량</span><span class="pop-stat-val">+${healAmt} HP (45%)</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">재사용 대기시간</span><span class="pop-stat-val">${HERO_BASE_STATS.potionCooldown.toFixed(1)}초</span></div>
+        </div>
+        <div class="pop-desc">응축된 영혼을 마셔 최대 생명력의 45%를 즉시 회복합니다. 위급한 순간 D 키로 사용하세요.</div>
+      `;
+    } else if (this.activeInspect === 'f') {
+      accent = '#e8c468';
+      const statusStr = this.rollCd > 0 ? `대기 중 (${this.rollCd.toFixed(1)}초)` : '사용 가능';
+      bodyHtml = `
+        <div class="pop-head">
+          <img class="pop-icon" src="/assets/arpg/ui/icon-f.png" alt="360° 구르기" />
+          <div class="pop-title-col">
+            <div class="pop-kicker">회피 스킬 · 단축키 [F]</div>
+            <div class="pop-title">360° 회피 구르기</div>
+            <div class="pop-sub">${statusStr}</div>
+          </div>
+          <button type="button" class="pop-close" id="arpg-pop-close" aria-label="닫기">×</button>
+        </div>
+        <div class="pop-stats">
+          <div class="pop-stat-box"><span class="pop-stat-label">구르기 무적 판정</span><span class="pop-stat-val">0.34초</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">재사용 대기시간</span><span class="pop-stat-val">${HERO_BASE_STATS.rollCooldown.toFixed(1)}초</span></div>
+        </div>
+        <div class="pop-desc">커서 방향으로 빠르게 360° 전방 구르기를 시전합니다. 마법사 장판과 궁수 저격을 무적으로 돌파할 수 있습니다.</div>
+      `;
+    } else if (this.activeInspect === 'hp') {
+      accent = '#d83842';
+      bodyHtml = `
+        <div class="pop-head">
+          <img class="pop-icon" src="/assets/arpg/ui/bone-dragon-orb.png" alt="본드래곤 혈구" />
+          <div class="pop-title-col">
+            <div class="pop-kicker">무명 쌍도끼 해골 · Lv.${this.heroLevel}</div>
+            <div class="pop-title">생명력 및 생존 능력</div>
+            <div class="pop-sub">본드래곤의 수호 혈구</div>
+          </div>
+          <button type="button" class="pop-close" id="arpg-pop-close" aria-label="닫기">×</button>
+        </div>
+        <div class="pop-stats">
+          <div class="pop-stat-box"><span class="pop-stat-label">현재 / 최대 HP</span><span class="pop-stat-val">${Math.ceil(this.heroHp)} / ${this.heroMaxHp}</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">회전 중 피해감소</span><span class="pop-stat-val">${Math.round(stats.damageReduction * 100)}%</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">투사체 회피 확률</span><span class="pop-stat-val">${Math.round(stats.projDodge * 100)}%</span></div>
+          <div class="pop-stat-box"><span class="pop-stat-label">기본 이동 속도</span><span class="pop-stat-val">${HERO_BASE_STATS.moveSpeed.toFixed(1)} m/s</span></div>
+        </div>
+      `;
+    } else if (this.activeInspect.startsWith('ess:')) {
+      const idx = Number(this.activeInspect.slice(4));
+      const sock = this.essenceSockets[idx];
+      if (sock) {
+        const def = ESSENCE_POOL[sock.id];
+        const fam = DNA_FAMILY_META[def.family];
+        accent = def.accentHex;
+        const nextDesc =
+          sock.rank < def.maxRank
+            ? `<div class="pop-rank-next">다음 강화 (★${sock.rank + 1}): ${def.rankDesc[sock.rank]}</div>`
+            : `<div class="pop-rank-next" style="color:var(--gold-hi)">✦ 최대 등급(★★★) 달성</div>`;
+        const duo = DUO_RESONANCES.find((d) => d.pair[0] === def.id || d.pair[1] === def.id);
+        const duoPartnerId = duo ? (duo.pair[0] === def.id ? duo.pair[1] : duo.pair[0]) : null;
+        const duoActive = duo ? this.hasDuo(duo.id) : false;
+        const duoBlock = duo && duoPartnerId
+          ? `<div class="pop-section-title">연계 공명 시너지 · ${duo.name} ${duoActive ? '(활성!)' : '(미활성)'}</div>
+             <div class="pop-desc" style="margin-top:4px">${ESSENCE_POOL[duoPartnerId].name}와 함께 각인 시: <b style="color:${duo.accentHex}">${duo.desc}</b></div>`
+          : '';
+
+        bodyHtml = `
+          <div class="pop-head">
+            <img class="pop-icon" src="${def.iconUrl}" alt="${def.name}" />
+            <div class="pop-title-col">
+              <div class="pop-kicker">소켓 #${idx + 1} · ${fam.label} · ${'★'.repeat(sock.rank)}</div>
+              <div class="pop-title">${def.name}</div>
+              <div class="pop-sub">${def.shortTag}</div>
+            </div>
+            <button type="button" class="pop-close" id="arpg-pop-close" aria-label="닫기">×</button>
+          </div>
+          <div class="pop-desc">${def.desc}</div>
+          <div class="pop-rank-row">
+            <div><b>현재 적용 (★${sock.rank}):</b> ${def.rankDesc[sock.rank - 1]}</div>
+            ${nextDesc}
+          </div>
+          ${duoBlock}
+        `;
+      } else {
+        accent = '#9c9589';
+        bodyHtml = `
+          <div class="pop-head">
+            <div class="pop-title-col">
+              <div class="pop-kicker">휠윈드 부가 소켓 #${idx + 1}</div>
+              <div class="pop-title">비어 있는 정수 소켓</div>
+              <div class="pop-sub">최대 6개의 DNA 정수를 동시에 장착 가능</div>
+            </div>
+            <button type="button" class="pop-close" id="arpg-pop-close" aria-label="닫기">×</button>
+          </div>
+          <div class="pop-desc">인간 모험가나 황금 보물상자에서 드롭되는 <b>근접(강철) · 원거리(질풍) · 마법(폭풍)</b> 정수를 흡수해 휠윈드의 외형과 효과를 진화시키세요.</div>
+        `;
+      }
+    }
+
+    this.inspectPopupEl.style.setProperty('--pop-col', accent);
+    this.inspectPopupEl.innerHTML = bodyHtml;
+    this.inspectPopupEl.hidden = false;
+    this.inspectPopupEl.querySelector('#arpg-pop-close')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.closeInspectPopup();
+    });
+
+    if (this.activeInspectAnchor) {
+      const rect = this.activeInspectAnchor.getBoundingClientRect();
+      const centerX = rect.left + rect.width * 0.5;
+      const halfPop = Math.min(168, this.viewW * 0.46);
+      const clampedX = Math.max(halfPop + 10, Math.min(this.viewW - halfPop - 10, centerX));
+      this.inspectPopupEl.style.left = `${clampedX}px`;
+    } else {
+      this.inspectPopupEl.style.left = '50%';
+    }
+    this.syncSelectedSlotStyles();
   }
 
   private refreshTierBadge(): void {
     const st = getWhirlwindStage(this.getEvolutionPower());
     this.tierBadgeEl.textContent = `Lv.${this.heroLevel} · ${st.stage}단계`;
+    this.wwStagePipEl.textContent = `${st.stage}단`;
   }
 
   // =========================================================================
@@ -1567,7 +1806,6 @@ export class ArpgGame {
       this.heroMaxHp += 24;
       this.heroHp = Math.min(this.heroMaxHp, this.heroHp + 45);
       this.refreshTierBadge();
-      this.updateStagePlaque();
       this.vfx.emitNova(this.heroX, this.heroZ, 2.8, 0xf2c744, 0xffffff);
       this.spawnLabel(`LEVEL ${this.heroLevel}!`, this.heroX, 2.7, this.heroZ, '#f7d983', 1.3);
     }
@@ -1687,9 +1925,10 @@ export class ArpgGame {
 
     this.updateHeroLogic(dt);
 
-    // Progressive 5-Stage 3D Volumetric Cyclone (Stage 0 = OFF except whisper floor dust -> Stage 4 = full storm!)
+    // Progressive 5-Stage 3D Volumetric Cyclone + Continuous Wind-Cleaving Audio (zero choppy clicks!)
     const wwStats = this.getWhirlwindStats();
     this.cyclone.update(dt, this.isChannelingWhirlwind, this.heroX, this.heroZ, wwStats.visuals, this.vfx);
+    this.audio.updateWhirlwindAudio(this.isChannelingWhirlwind, wwStats.spinRateMult, wwStats.evolutionPower);
 
     // Inferno Wake persistent floor magma damage
     const rInferno = this.getEssenceRank('inferno_wake');
@@ -1937,7 +2176,6 @@ export class ArpgGame {
         const rRime = this.getEssenceRank('rime_gale');
         const rCrush = this.getEssenceRank('crush_shockwave');
         const baseTickDmg = Math.max(5, Math.round(this.getBaseDamage() * 0.38 * stats.dmgMult));
-        this.audio.playWhirlwindTick();
 
         const isShockwaveTick = rCrush > 0 && this.whirlwindTickCount % (7 - rCrush) === 0;
         if (isShockwaveTick) {
@@ -2126,7 +2364,7 @@ export class ArpgGame {
         this.audio.playFootstep();
       }
       this.heroActor.play('run', { loop: true, fade: 0.12, speed: 0.94 });
-    } else if (!this.destructChop.active && (this.heroActor.currentAnim !== 'awaken' || this.elapsed > 1.3)) {
+    } else if (!this.destructChop.active) {
       this.heroActor.play('idle', { loop: true, fade: 0.14 });
     }
 
@@ -2518,10 +2756,12 @@ export class ArpgGame {
   private triggerEndModal(victory: boolean): void {
     this.mode = victory ? 'victory' : 'dead';
     this.isChannelingWhirlwind = false;
+    this.closeInspectPopup();
+    this.audio.updateWhirlwindAudio(false, 1, 0);
     const st = getWhirlwindStage(this.getEvolutionPower());
     this.modalEl.hidden = false;
     this.modalEl.innerHTML = `
-      <div class="modal-card compact">
+      <div class="modal-card compact soul-panel">
         <div class="modal-kicker">${victory ? 'CATACOMBS RECLAIMED' : 'SHATTERED BONES'}</div>
         <h2>${victory ? '폭풍의 군주 승리' : '해골이 부서졌습니다'}</h2>
         <p>${

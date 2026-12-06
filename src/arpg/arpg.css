@@ -1,31 +1,32 @@
 /* ==========================================================================
-   NOBODY — Diablo 1 Atmosphere + Single-Skill Whirlwind Essence Gothic UI
-   - Sculpted gothic 9-slice iron/brass borders on every panel
-   - 100% Pretendard Variable typography
-   - Ultra-focused bottom dock: Blood Orb | LMB · RMB(Whirlwind) · D · F | 6 Essence Sockets | Illustrated Weapon Plaque
+   NOBODY — Warbound Soulslike Gothic Dark-Fantasy UI + Bone Dragon Orb
+   Typography: Pretendard Variable everywhere for crisp Korean legibility
    ========================================================================== */
 
 :root {
-  --font-display: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-kr: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --brass: #b38c46;
-  --brass-hi: #e8c982;
-  --brass-dark: #4f3a18;
-  --crimson: #a81b20;
-  --crimson-hi: #df3438;
-  --bone: #eee6d8;
-  --muted: #a69e90;
-  --gothic-border-img: url('/assets/arpg/ui/gothic-frame.svg') 30 / 15px / 3px stretch;
+  --ink: #050508;
+  --obsidian: #0a0b10;
+  --iron-dark: #13151d;
+  --iron-mid: #272b36;
+  --bone: #e8dfd0;
+  --bone-dim: #9c9589;
+  --gold: #c6a568;
+  --gold-hi: #f1dcb1;
+  --gold-line: rgba(198, 165, 104, 0.38);
+  --gold-line-hi: rgba(241, 220, 177, 0.78);
+  --crimson: #b51f26;
+  --crimson-hi: #e33e45;
+  --font-kr: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif;
   --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
-  --safe-r: env(safe-area-inset-right, 0px);
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
-  -webkit-tap-highlight-color: transparent;
-  user-select: none;
 }
 
 html,
@@ -39,6 +40,9 @@ body,
   background: #040407;
   color: var(--bone);
   font-family: var(--font-kr);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
   touch-action: none;
 }
 
@@ -53,17 +57,32 @@ body,
 
 .arpg-canvas {
   z-index: 1;
+  cursor: crosshair;
 }
 
 .arpg-fx-canvas {
+  z-index: 3;
+  pointer-events: none;
+}
+
+/* Diablo 1 Deep Ink Framing Vignette */
+.arpg-vignette {
+  position: fixed;
+  inset: 0;
   z-index: 2;
   pointer-events: none;
+  background: radial-gradient(
+    ellipse 70% 66% at 50% 48%,
+    rgba(0, 0, 0, 0) 32%,
+    rgba(3, 3, 6, 0.42) 66%,
+    rgba(2, 2, 5, 0.86) 100%
+  );
 }
 
 .arpg-ui {
   position: fixed;
   inset: 0;
-  z-index: 5;
+  z-index: 6;
   pointer-events: none;
 }
 
@@ -71,16 +90,44 @@ body,
   display: none !important;
 }
 
-/* Diablo 1 Deep Ink-Black Peripheral Darkness Framing */
-.arpg-vignette {
-  position: fixed;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-  background: radial-gradient(ellipse at center, rgba(4, 4, 7, 0) 38%, rgba(4, 4, 7, 0.48) 70%, rgba(3, 3, 6, 0.9) 100%);
+/* Reusable Warbound Soulslike Dark-Obsidian Filigree Surface */
+.soul-panel {
+  position: relative;
+  background: linear-gradient(180deg, rgba(16, 17, 23, 0.9), rgba(8, 9, 13, 0.96));
+  border: 1px solid var(--gold-line);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 240, 200, 0.05),
+    inset 0 10px 24px rgba(0, 0, 0, 0.65),
+    0 10px 28px rgba(0, 0, 0, 0.85);
 }
 
-/* Loading Screen */
+.soul-panel::before,
+.soul-panel::after {
+  content: '';
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--gold-hi);
+  pointer-events: none;
+}
+
+.soul-panel::before {
+  top: -1px;
+  left: -1px;
+  border-right: none;
+  border-bottom: none;
+}
+
+.soul-panel::after {
+  right: -1px;
+  bottom: -1px;
+  border-left: none;
+  border-top: none;
+}
+
+/* ==========================================================================
+   Loading Curtain
+   ========================================================================== */
 .arpg-loading {
   position: fixed;
   inset: 0;
@@ -89,35 +136,35 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  background: radial-gradient(circle at center, #14131a, #040407);
+  gap: 16px;
+  background: radial-gradient(circle at 50% 46%, #13141c 0%, #050508 78%);
   pointer-events: auto;
 }
 
 .loading-crest {
-  width: 48px;
-  height: 48px;
-  border: 2px solid rgba(179, 140, 70, 0.3);
-  border-top-color: var(--brass-hi);
+  width: 58px;
+  height: 58px;
   border-radius: 50%;
-  animation: spin 0.9s linear infinite;
+  border: 1.5px solid rgba(198, 165, 104, 0.24);
+  border-top-color: var(--gold-hi);
+  animation: arpg-spin 1s linear infinite;
 }
 
 .loading-text {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.22em;
-  color: var(--brass-hi);
+  letter-spacing: 0.28em;
+  color: var(--gold-hi);
 }
 
-@keyframes spin {
+@keyframes arpg-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
 /* ==========================================================================
-   Title Screen
+   Title Screen (Warbound Soulslike Composition over Live 3D Diorama)
    ========================================================================== */
 .arpg-title {
   position: fixed;
@@ -126,57 +173,79 @@ body,
   flex-direction: column;
   justify-content: space-between;
   align-items: center;
-  padding: calc(30px + var(--safe-t)) 20px calc(38px + var(--safe-b));
-  background: linear-gradient(180deg, rgba(4, 4, 7, 0.82) 0%, rgba(4, 4, 7, 0.08) 38%, rgba(4, 4, 7, 0.14) 68%, rgba(4, 4, 7, 0.9) 100%);
+  padding: calc(34px + var(--safe-t)) 20px calc(38px + var(--safe-b));
+  background: linear-gradient(
+    180deg,
+    rgba(5, 5, 8, 0.88) 0%,
+    rgba(5, 5, 8, 0.14) 36%,
+    rgba(5, 5, 8, 0.16) 66%,
+    rgba(5, 5, 8, 0.94) 100%
+  );
+  pointer-events: auto;
 }
 
 .title-top {
+  text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  text-align: center;
 }
 
 .title-crest {
-  width: 68px;
-  height: 68px;
+  width: 60px;
+  height: 60px;
   border-radius: 50%;
-  border: 2px solid var(--brass);
-  box-shadow: 0 0 26px rgba(0, 0, 0, 0.95);
-  margin-bottom: 10px;
+  border: 1.5px solid var(--gold);
+  box-shadow: 0 0 28px rgba(198, 165, 104, 0.34), 0 8px 20px rgba(0, 0, 0, 0.85);
+  margin-bottom: 12px;
+  object-fit: cover;
 }
 
 .title-kicker {
-  display: block;
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.34em;
-  color: var(--brass-hi);
-  margin-bottom: 4px;
+  letter-spacing: 0.28em;
+  color: var(--gold);
 }
 
 .title-logo {
-  margin: 0;
-  font-size: clamp(44px, 7.5vw, 76px);
+  margin: 4px 0 0;
+  font-size: clamp(54px, 11vw, 90px);
   font-weight: 900;
   letter-spacing: 0.22em;
-  color: #f2e8d5;
-  text-shadow: 0 6px 28px rgba(0, 0, 0, 0.96), 0 0 3px rgba(232, 201, 130, 0.5);
+  line-height: 1;
+  background: linear-gradient(180deg, #fffaf0 0%, #ead6ab 52%, #9a7942 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 8px 26px rgba(0, 0, 0, 0.95));
 }
 
 .title-divider {
-  width: 240px;
-  height: 2px;
-  margin: 10px auto 0;
-  background: linear-gradient(90deg, transparent, var(--brass), var(--brass-hi), var(--brass), transparent);
+  position: relative;
+  width: min(320px, 72vw);
+  height: 1px;
+  margin: 14px 0 10px;
+  background: linear-gradient(90deg, transparent, var(--gold) 25%, var(--gold-hi) 50%, var(--gold) 75%, transparent);
+}
+
+.title-divider::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  background: var(--gold-hi);
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 
 .title-sub {
-  margin-top: 9px;
-  font-size: 13px;
-  font-weight: 500;
-  color: #bfb5a5;
-  letter-spacing: 0.04em;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #cbc2b4;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95);
 }
 
 .title-bottom {
@@ -184,7 +253,6 @@ body,
   flex-direction: column;
   align-items: center;
   gap: 14px;
-  pointer-events: auto;
 }
 
 .title-key-hint {
@@ -192,42 +260,52 @@ body,
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px 18px;
+  padding: 9px 22px;
   font-size: 12px;
-  color: #d0c7b8;
-  background:
-    linear-gradient(180deg, rgba(16, 15, 20, 0.8), rgba(9, 9, 12, 0.94)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 14px solid transparent;
-  border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.88));
-  padding: 2px 10px;
+  color: #bcb4a6;
 }
 
 .title-key-hint b {
-  color: var(--brass-hi);
+  color: var(--gold-hi);
   margin-right: 4px;
+  font-weight: 800;
 }
 
 .play-cta {
   cursor: pointer;
-  min-width: 242px;
-  padding: 12px 34px;
+  position: relative;
   font-family: var(--font-kr);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 800;
-  letter-spacing: 0.14em;
-  color: #f8eedc;
-  background:
-    linear-gradient(180deg, rgba(145, 26, 28, 0.94), rgba(72, 10, 14, 0.98)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 14px solid transparent;
-  border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.9));
-  transition: transform 0.12s ease, filter 0.14s ease;
+  letter-spacing: 0.2em;
+  color: #fff6e4;
+  padding: 13px 54px;
+  background: linear-gradient(180deg, #6b171b 0%, #3d0b0e 58%, #220608 100%);
+  border: 1px solid var(--gold);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 185, 0.3),
+    inset 0 0 18px rgba(0, 0, 0, 0.55),
+    0 12px 30px rgba(0, 0, 0, 0.88);
+  transition: transform 0.12s ease, border-color 0.15s ease, filter 0.15s ease;
 }
 
+.play-cta::before,
+.play-cta::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  background: var(--gold-hi);
+  transform: translateY(-50%) rotate(45deg);
+}
+.play-cta::before { left: -4px; }
+.play-cta::after { right: -4px; }
+
 .play-cta:hover {
-  filter: brightness(1.16) drop-shadow(0 12px 28px rgba(0, 0, 0, 0.9));
+  border-color: var(--gold-hi);
+  filter: brightness(1.18);
+  transform: translateY(-1px);
 }
 
 .play-cta:active {
@@ -235,7 +313,7 @@ body,
 }
 
 /* ==========================================================================
-   In-Game HUD — Top Plaques, Target Plate & 45° Pitch-Black Minimap
+   In-Game HUD — Warbound Soulslike Top Plaques, Target Bar & 45° Minimap
    ========================================================================== */
 .arpg-hud {
   position: fixed;
@@ -244,15 +322,9 @@ body,
 
 .hud-tl {
   position: fixed;
-  top: calc(12px + var(--safe-t));
-  left: calc(14px + var(--safe-l));
-  background:
-    linear-gradient(180deg, rgba(20, 19, 24, 0.76), rgba(10, 10, 14, 0.94)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 14px solid transparent;
-  border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 8px 22px rgba(0, 0, 0, 0.9));
-  padding: 2px 8px 4px;
+  top: calc(14px + var(--safe-t));
+  left: calc(16px + var(--safe-l));
+  padding: 10px 14px 11px;
   min-width: 224px;
 }
 
@@ -260,89 +332,85 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .room-title {
   font-size: 13px;
   font-weight: 800;
-  color: var(--brass-hi);
-  text-shadow: 0 2px 4px #000;
+  letter-spacing: 0.04em;
+  color: var(--gold-hi);
+  text-shadow: 0 2px 6px #000;
 }
 
 .hero-tier-badge {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   color: #f4ead6;
-  background: rgba(120, 30, 32, 0.65);
-  border: 1px solid rgba(232, 201, 130, 0.55);
-  padding: 1px 6px;
+  background: rgba(132, 26, 30, 0.55);
+  border: 1px solid rgba(198, 165, 104, 0.52);
+  padding: 1px 7px;
 }
 
 .status-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  margin-top: 4px;
-  font-size: 12px;
-  color: #ccc2b2;
+  gap: 16px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--bone-dim);
 }
 
 .status-row b {
-  color: #f4ead6;
+  color: var(--bone);
+  font-weight: 800;
 }
 
 .status-xp {
-  height: 5px;
-  margin-top: 7px;
-  background: #060609;
-  border: 1px solid rgba(179, 140, 70, 0.45);
+  height: 4px;
+  margin-top: 8px;
+  background: rgba(5, 5, 8, 0.9);
+  border: 1px solid rgba(198, 165, 104, 0.34);
   overflow: hidden;
 }
 
 .status-xp-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #865920, #f0cb78);
+  background: linear-gradient(90deg, #8b682e, #f1dcb1);
   transition: width 0.2s ease;
 }
 
-/* Active Duo Resonance Tags under Top-Left */
 .duo-strip {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 6px;
+  margin-top: 7px;
 }
 
 .duo-chip {
   font-size: 10px;
   font-weight: 700;
   padding: 1px 6px;
-  background: rgba(14, 14, 22, 0.9);
-  border: 1px solid var(--duo-col, var(--brass-hi));
-  color: var(--duo-col, var(--brass-hi));
+  background: rgba(12, 13, 19, 0.92);
+  border: 1px solid var(--duo-col, var(--gold-hi));
+  color: var(--duo-col, var(--gold-hi));
 }
 
-/* Top-Center Diablo Target Plate */
+/* Top-Center Soulslike Enemy Target Bar */
 .target-plate {
   position: fixed;
-  top: calc(12px + var(--safe-t));
+  top: calc(14px + var(--safe-t));
   left: 50%;
   transform: translateX(-50%);
-  width: min(390px, 58vw);
-  background:
-    linear-gradient(180deg, rgba(22, 18, 22, 0.76), rgba(10, 9, 13, 0.94)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 14px solid transparent;
-  border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.9));
-  padding: 1px 8px 4px;
+  width: min(390px, 54vw);
+  padding: 8px 16px 10px;
   text-align: center;
 }
 
 .target-plate.is-boss {
-  width: min(450px, 76vw);
+  width: min(460px, 74vw);
+  border-color: rgba(235, 145, 70, 0.65);
 }
 
 .target-head {
@@ -350,71 +418,77 @@ body,
   align-items: baseline;
   justify-content: center;
   gap: 8px;
-  margin-bottom: 5px;
+  margin-bottom: 6px;
 }
 
 .target-name {
   font-size: 14px;
   font-weight: 800;
-  color: #f4e8d2;
-  text-shadow: 0 2px 4px #000;
+  letter-spacing: 0.04em;
+  color: #f6ecda;
+  text-shadow: 0 2px 5px #000;
 }
 
 .target-role {
   font-size: 11px;
   font-weight: 600;
-  color: var(--brass-hi);
+  color: var(--gold);
 }
 
 .target-track {
   position: relative;
-  height: 11px;
-  background: #070609;
-  border: 1px solid rgba(179, 140, 70, 0.55);
+  height: 10px;
+  background: #060609;
+  border: 1px solid rgba(198, 165, 104, 0.48);
   overflow: hidden;
 }
 
 .target-fill {
   height: 100%;
   width: 100%;
-  background: linear-gradient(180deg, #df3638 0%, #861015 100%);
+  background: linear-gradient(180deg, #d83236 0%, #7d0f14 100%);
   transition: width 0.1s linear;
 }
 
 .target-plate.is-destruct .target-fill {
-  background: linear-gradient(180deg, #c29148 0%, #6d4716 100%);
+  background: linear-gradient(180deg, #c79a4b 0%, #6d4716 100%);
 }
 
 .target-hp-num {
   position: absolute;
   inset: 0;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
-  line-height: 10px;
-  color: rgba(255, 246, 232, 0.95);
+  line-height: 9px;
+  color: rgba(255, 246, 232, 0.94);
   text-shadow: 0 1px 2px #000;
 }
 
 /* Top-Right 45° Pitch-Black Fog-of-War Compass Minimap */
 .hud-tr {
   position: fixed;
-  top: calc(12px + var(--safe-t));
+  top: calc(14px + var(--safe-t));
   right: calc(16px + var(--safe-r));
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 
 .minimap-compass {
   position: relative;
-  width: 116px;
-  height: 116px;
+  width: 114px;
+  height: 114px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   background: #040407;
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.92), 0 0 0 2px rgba(179, 140, 70, 0.55);
+  border: 1.5px solid var(--gold);
+  box-shadow:
+    inset 0 0 16px rgba(0, 0, 0, 0.95),
+    0 0 0 4px rgba(10, 11, 16, 0.85),
+    0 0 0 5px rgba(198, 165, 104, 0.28),
+    0 10px 26px rgba(0, 0, 0, 0.92);
 }
 
 .minimap {
@@ -424,26 +498,19 @@ body,
   border-radius: 50%;
 }
 
-.minimap-bezel {
-  position: absolute;
-  inset: -2px;
-  width: calc(100% + 4px);
-  height: calc(100% + 4px);
-  pointer-events: none;
-}
-
 .compass-pip {
   position: absolute;
-  width: 5px;
-  height: 5px;
-  background: var(--brass-hi);
+  width: 6px;
+  height: 6px;
+  background: var(--gold-hi);
+  border: 1px solid #16120c;
   transform: rotate(45deg);
   pointer-events: none;
 }
-.cp-t { top: -2px; left: 50%; margin-left: -2.5px; }
-.cp-b { bottom: -2px; left: 50%; margin-left: -2.5px; }
-.cp-l { left: -2px; top: 50%; margin-top: -2.5px; }
-.cp-r { right: -2px; top: 50%; margin-top: -2.5px; }
+.cp-t { top: -3px; left: 50%; margin-left: -3px; }
+.cp-b { bottom: -3px; left: 50%; margin-left: -3px; }
+.cp-l { left: -3px; top: 50%; margin-top: -3px; }
+.cp-r { right: -3px; top: 50%; margin-top: -3px; }
 
 .icon-tools {
   display: flex;
@@ -453,170 +520,108 @@ body,
 
 .tool-btn {
   cursor: pointer;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
-  background:
-    linear-gradient(180deg, rgba(28, 27, 34, 0.78), rgba(11, 11, 15, 0.94)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 1px solid rgba(179, 140, 70, 0.6);
+  background: linear-gradient(180deg, rgba(20, 21, 28, 0.88), rgba(9, 10, 14, 0.96));
+  border: 1px solid var(--gold-line);
   color: var(--bone);
   padding: 0;
+  transition: border-color 0.12s ease, color 0.12s ease;
 }
 
 .tool-btn svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   fill: currentColor;
 }
 
 .tool-btn:hover {
-  border-color: var(--brass-hi);
-  color: var(--brass-hi);
+  border-color: var(--gold-hi);
+  color: var(--gold-hi);
 }
 
-/* Room Banner */
+/* Zone / Evolution Banner */
 .zone-banner {
   position: fixed;
-  top: 20%;
+  top: 19%;
   left: 50%;
   transform: translateX(-50%);
   text-align: center;
-  padding: 10px 30px;
-  background: linear-gradient(90deg, transparent, rgba(8, 8, 12, 0.92) 20%, rgba(8, 8, 12, 0.92) 80%, transparent);
-  border-top: 1px solid rgba(179, 140, 70, 0.55);
-  border-bottom: 1px solid rgba(179, 140, 70, 0.55);
+  padding: 11px 38px;
+  background: linear-gradient(90deg, transparent, rgba(8, 9, 13, 0.92) 22%, rgba(8, 9, 13, 0.92) 78%, transparent);
+  border-top: 1px solid rgba(198, 165, 104, 0.55);
+  border-bottom: 1px solid rgba(198, 165, 104, 0.55);
   pointer-events: none;
 }
 
 .zone-banner strong {
   display: block;
-  font-size: clamp(16px, 4.4vw, 20px);
+  font-size: clamp(16px, 4.4vw, 21px);
   font-weight: 800;
-  letter-spacing: 0.1em;
-  color: #f4e6ce;
-  text-shadow: 0 2px 8px #000;
+  letter-spacing: 0.12em;
+  color: #f6ecda;
+  text-shadow: 0 2px 10px #000;
   word-break: keep-all;
   white-space: nowrap;
 }
 
 .zone-banner span {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
   font-size: 12px;
-  color: var(--brass-hi);
+  color: var(--gold-hi);
   word-break: keep-all;
 }
 
-/* Contextual Diablo 2 Illustrated Weapon Loot Comparison Card */
-.loot-pill {
-  position: fixed;
-  left: 50%;
-  bottom: calc(122px + var(--safe-b));
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 4px 10px;
-  background:
-    linear-gradient(180deg, rgba(18, 17, 22, 0.84), rgba(8, 8, 11, 0.97)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 14px solid transparent;
-  border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.94));
-  pointer-events: auto;
-  max-width: min(460px, 92vw);
-}
-
-.loot-thumb {
-  width: 56px;
-  height: 56px;
-  flex-shrink: 0;
-  border: 2px solid var(--rar-col, var(--brass));
-  box-shadow: 0 0 12px rgba(0, 0, 0, 0.85);
-  object-fit: cover;
-}
-
-.loot-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.loot-rar {
-  font-size: 10px;
-  font-weight: 800;
-  color: var(--rar-col, var(--brass-hi));
-  letter-spacing: 0.08em;
-}
-
-.loot-info strong {
-  font-size: 14px;
-  font-weight: 800;
-  color: var(--rar-col, #fff);
-}
-
-.loot-stats {
-  font-size: 11px;
-  color: #d6cec0;
-}
-
-.loot-passive {
-  font-size: 11px;
-  color: #e8c982;
-}
-
-.loot-stats em {
-  font-style: normal;
-  font-weight: 800;
-  margin-left: 4px;
-}
-.loot-stats em.up { color: #6fe38a; }
-.loot-stats em.dn { color: #f06565; }
-
-.loot-equip-btn {
-  cursor: pointer;
-  padding: 8px 14px;
-  flex-shrink: 0;
-  font-family: var(--font-kr);
-  font-size: 12px;
-  font-weight: 800;
-  color: #f8eedc;
-  background: linear-gradient(180deg, #745524, #3d2a0f);
-  border: 1px solid var(--brass-hi);
-}
-
 /* ==========================================================================
-   Bottom Focused Gothic Console:
-   [Blood Orb] + [LMB | RMB(Whirlwind) | D | F  ||  6 Essence Sockets] + [Illustrated Weapon Plaque]
+   Bottom Warbound Soulslike Console:
+   [Bone Dragon Statue HP Orb] + [RMB 휠윈드 | D | F | 6 Single-Row Sockets]
    ========================================================================== */
 .hud-bottom {
   position: fixed;
   left: 50%;
-  bottom: calc(10px + var(--safe-b));
+  bottom: calc(12px + var(--safe-b));
   transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
-  gap: 10px;
   pointer-events: auto;
 }
 
+/* Sculpted Diablo-Style Bone Dragon Statue Wrapping the Blood HP Orb! */
 .hp-orb-wrap {
   position: relative;
-  width: 86px;
-  height: 86px;
+  cursor: pointer;
+  width: 138px;
+  height: 138px;
+  margin-right: -14px;
+  margin-bottom: -10px;
   flex-shrink: 0;
-  filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.92));
+  z-index: 3;
+  background: transparent;
+  border: none;
+  padding: 0;
+  filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.95));
+  transition: filter 0.15s ease, transform 0.12s ease;
 }
 
+.hp-orb-wrap:hover {
+  filter: drop-shadow(0 12px 26px rgba(0, 0, 0, 0.95)) brightness(1.06);
+}
+
+/* Exact sub-pixel alignment to bone-dragon-orb.png inner brass circle (cx=49.66%, cy=49.95%, d=59%) */
 .hp-orb-glass {
   position: absolute;
-  inset: 7px;
+  left: 20.1%;
+  top: 20.4%;
+  width: 59.2%;
+  height: 59.2%;
   border-radius: 50%;
   overflow: hidden;
-  background: radial-gradient(circle at 35% 30%, #2b080c, #0a0204);
-  box-shadow: inset 0 8px 18px rgba(0, 0, 0, 0.9);
+  background: radial-gradient(circle at 38% 32%, #29070b, #080203 78%);
+  box-shadow: inset 0 8px 20px rgba(0, 0, 0, 0.92), 0 0 18px rgba(185, 24, 30, 0.35);
+  z-index: 1;
 }
 
 .hp-liquid {
@@ -626,84 +631,112 @@ body,
   bottom: 0;
   height: 100%;
   background:
-    radial-gradient(circle at 50% 8%, rgba(255, 130, 115, 0.55), transparent 45%),
-    linear-gradient(180deg, #dc2f35 0%, #961016 54%, #450408 100%);
-  transition: height 0.14s ease-out;
+    radial-gradient(ellipse 90% 24% at 50% 4%, rgba(255, 165, 145, 0.65), transparent 65%),
+    linear-gradient(180deg, #df3036 0%, #981016 52%, #420408 100%);
+  transition: height 0.16s ease-out;
 }
 
 .hp-orb-shine {
   position: absolute;
-  top: 10px;
-  left: 14px;
-  width: 24px;
-  height: 14px;
+  top: 10%;
+  left: 16%;
+  width: 34%;
+  height: 20%;
   border-radius: 50%;
-  background: rgba(255, 240, 230, 0.25);
+  background: radial-gradient(ellipse at center, rgba(255, 242, 232, 0.32), transparent 72%);
   transform: rotate(-28deg);
   pointer-events: none;
 }
 
-.hp-orb-frame {
+.hp-orb-statue {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
+  object-fit: contain;
   pointer-events: none;
+  z-index: 3;
 }
 
 .hp-orb-text {
   position: absolute;
-  inset: 0;
+  left: 20.1%;
+  top: 20.4%;
+  width: 59.2%;
+  height: 59.2%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 800;
-  color: #fff4e4;
-  text-shadow: 0 2px 5px #000;
+  color: #fff5e6;
+  text-shadow: 0 2px 6px #000, 0 0 12px rgba(0, 0, 0, 0.9);
   pointer-events: none;
+  z-index: 4;
 }
 
 .hp-orb-text small {
   font-size: 9px;
-  color: #ddb8b8;
+  letter-spacing: 0.12em;
+  color: #e4c6c4;
 }
 
-/* Main Action Dock + 6 Linked Essence Sockets */
+/* Unified Single-Row Soulslike Action Console */
 .skill-dock {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 2px 7px;
-  background:
-    linear-gradient(180deg, rgba(22, 20, 26, 0.72), rgba(8, 8, 11, 0.94)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 15px solid transparent;
-  border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 12px 30px rgba(0, 0, 0, 0.92));
+  gap: 8px;
+  padding: 10px 16px 10px 24px;
+  z-index: 2;
 }
 
 .dock-sep {
-  width: 2px;
-  height: 46px;
-  margin: 0 3px;
-  background: linear-gradient(180deg, transparent, var(--brass), transparent);
+  position: relative;
+  width: 1px;
+  height: 44px;
+  margin: 0 4px;
+  background: linear-gradient(180deg, transparent, var(--gold) 50%, transparent);
+  flex-shrink: 0;
+}
+
+.dock-sep::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  background: var(--gold-hi);
+  transform: translate(-50%, -50%) rotate(45deg);
 }
 
 .skill-slot {
   position: relative;
   cursor: pointer;
-  width: 56px;
-  height: 56px;
+  width: 52px;
+  height: 52px;
   padding: 0;
   display: grid;
   place-items: center;
-  background: #0a090d;
-  border: 1px solid rgba(179, 140, 70, 0.65);
-  box-shadow: inset 0 0 10px rgba(0, 0, 0, 0.9);
+  background: #090a0e;
+  border: 1px solid rgba(198, 165, 104, 0.56);
+  box-shadow:
+    inset 0 0 12px rgba(0, 0, 0, 0.92),
+    0 4px 14px rgba(0, 0, 0, 0.75);
   overflow: hidden;
-  transition: transform 0.08s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  transition: transform 0.08s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.skill-slot.primary-slot {
+  width: 60px;
+  height: 60px;
+  border-color: var(--gold);
+  box-shadow:
+    inset 0 0 12px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(241, 220, 177, 0.16),
+    0 6px 18px rgba(0, 0, 0, 0.85);
 }
 
 .slot-art {
@@ -718,31 +751,27 @@ body,
   content: '';
   position: absolute;
   inset: 0;
-  background: url('/assets/arpg/ui/slot-border.png') center/100% 100% no-repeat;
-  opacity: 0.9;
+  box-shadow: inset 0 0 0 1.5px rgba(241, 220, 177, 0.14);
   pointer-events: none;
 }
 
 .skill-slot:hover {
-  border-color: var(--brass-hi);
+  border-color: var(--gold-hi);
   filter: brightness(1.12);
 }
 
-.skill-slot:active {
-  transform: scale(0.94);
-}
-
-.skill-slot.locked .slot-art {
-  filter: grayscale(1) brightness(0.28);
+.skill-slot.selected {
+  border-color: var(--gold-hi);
+  box-shadow: 0 0 16px rgba(241, 220, 177, 0.52), inset 0 0 8px rgba(241, 220, 177, 0.3);
 }
 
 .skill-slot.active-ch {
-  border-color: var(--brass-hi);
-  box-shadow: 0 0 20px rgba(240, 148, 52, 0.92), inset 0 0 10px rgba(255, 224, 150, 0.5);
+  border-color: var(--gold-hi);
+  box-shadow: 0 0 22px rgba(240, 148, 52, 0.92), inset 0 0 10px rgba(255, 224, 150, 0.5);
 }
 
 .skill-slot.on-cd .slot-art {
-  filter: saturate(0.18) brightness(0.4);
+  filter: saturate(0.18) brightness(0.38);
 }
 
 .slot-cd-mask {
@@ -760,7 +789,7 @@ body,
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 800;
   color: #fff3dd;
   text-shadow: 0 2px 6px #000;
@@ -768,58 +797,81 @@ body,
   z-index: 3;
 }
 
-.slot-lock-tag {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 10px;
-  font-weight: 800;
-  color: #d8c296;
-  background: rgba(6, 6, 10, 0.65);
-  text-shadow: 0 1px 3px #000;
-  z-index: 3;
-  pointer-events: none;
-}
-
 .slot-key {
   position: absolute;
   top: 2px;
-  left: 3px;
-  padding: 0 3px;
-  background: rgba(8, 7, 10, 0.86);
-  border: 1px solid rgba(179, 140, 70, 0.55);
+  left: 2px;
+  padding: 0 4px;
+  background: rgba(7, 8, 12, 0.88);
+  border: 1px solid rgba(198, 165, 104, 0.48);
   font-size: 9px;
   font-weight: 800;
   line-height: 13px;
-  color: var(--brass-hi);
+  color: var(--gold-hi);
   z-index: 4;
   pointer-events: none;
 }
 
-/* 6 Forged Essence Mutation Sockets (2x3 Compact Gothic Matrix right beside Whirlwind!) */
+.slot-stage-pip {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  padding: 0 4px;
+  background: rgba(7, 8, 12, 0.9);
+  border: 1px solid rgba(198, 165, 104, 0.52);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 13px;
+  color: var(--gold-hi);
+  z-index: 4;
+  pointer-events: none;
+}
+
+/* 6 Whirlwind Auxiliary Essence Sockets — ONE CLEAN HORIZONTAL ROW! */
 .essence-rack {
-  display: grid;
-  grid-template-columns: repeat(3, 28px);
-  grid-template-rows: repeat(2, 28px);
-  gap: 4px;
-  padding: 0 2px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
 }
 
 .essence-socket {
   position: relative;
-  width: 28px;
-  height: 28px;
-  background: radial-gradient(circle at 50% 45%, #16151c, #07070a);
-  border: 1px solid rgba(179, 140, 70, 0.4);
-  box-shadow: inset 0 2px 5px #000;
+  cursor: pointer;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 42%, #151720, #07080c);
+  border: 1px solid rgba(198, 165, 104, 0.34);
+  box-shadow: inset 0 2px 7px rgba(0, 0, 0, 0.92);
   overflow: hidden;
-  cursor: default;
+  transition: transform 0.1s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.essence-socket:hover {
+  border-color: var(--gold-hi);
+  transform: translateY(-2px);
+}
+
+.essence-socket.selected {
+  border-color: var(--gold-hi) !important;
+  box-shadow: 0 0 14px rgba(241, 220, 177, 0.55), inset 0 0 6px rgba(241, 220, 177, 0.25) !important;
+  transform: translateY(-2px);
+}
+
+.essence-socket.empty::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: 1px solid rgba(198, 165, 104, 0.26);
+  transform: rotate(45deg);
 }
 
 .essence-socket.filled {
-  border-color: var(--ess-col, var(--brass-hi));
-  box-shadow: 0 0 8px var(--ess-col, rgba(232, 201, 130, 0.6)), inset 0 0 4px rgba(0, 0, 0, 0.8);
+  border-color: var(--ess-col, var(--gold));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--ess-col, #c6a568) 52%, transparent), inset 0 0 6px rgba(0, 0, 0, 0.8);
 }
 
 .essence-socket img {
@@ -827,133 +879,202 @@ body,
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
 }
 
 .essence-rank-badge {
   position: absolute;
   right: 1px;
-  bottom: 0;
+  bottom: 1px;
   font-size: 9px;
   font-weight: 900;
-  line-height: 10px;
-  padding: 0 2px;
-  background: rgba(5, 5, 8, 0.88);
-  color: var(--brass-hi);
-}
-
-/* Illustrated Gothic Weapon Plaque (with Hover Rich Tooltip!) */
-.weapon-plaque {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 2px 8px;
-  min-width: 214px;
-  height: 86px;
-  background:
-    linear-gradient(180deg, rgba(20, 19, 24, 0.76), rgba(9, 9, 13, 0.94)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 14px solid transparent;
-  border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.9));
-  cursor: pointer;
-}
-
-.weapon-icon-box {
-  width: 48px;
-  height: 48px;
-  flex-shrink: 0;
-  border: 2px solid var(--rar-col, #999);
-  box-shadow: 0 0 10px rgba(0, 0, 0, 0.85);
-  overflow: hidden;
-}
-
-.weapon-icon-box img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.weapon-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.weapon-plaque-tag {
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--rar-col, #d8d2c6);
-}
-
-.weapon-plaque-name {
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--rar-col, #f2e7d2);
-  white-space: nowrap;
-}
-
-.weapon-plaque-stat {
-  font-size: 11px;
-  color: #b7afa2;
-}
-
-.weapon-plaque-stat b {
-  color: var(--brass-hi);
-}
-
-/* Rich Diablo Weapon Hover Tooltip */
-.weapon-tooltip {
-  display: none;
-  position: absolute;
-  right: -14px;
-  bottom: 92px;
-  width: 280px;
-  padding: 6px 10px;
-  background:
-    linear-gradient(180deg, rgba(16, 15, 21, 0.94), rgba(8, 8, 12, 0.98)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 14px solid transparent;
-  border-image: var(--gothic-border-img);
-  filter: drop-shadow(0 14px 36px rgba(0, 0, 0, 0.95));
+  line-height: 11px;
+  padding: 0 3px;
+  background: rgba(6, 7, 11, 0.92);
+  border-top: 1px solid rgba(198, 165, 104, 0.45);
+  border-left: 1px solid rgba(198, 165, 104, 0.45);
+  color: var(--gold-hi);
   pointer-events: none;
-  z-index: 20;
-}
-
-.weapon-plaque:hover .weapon-tooltip {
-  display: block;
-}
-
-.wt-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid rgba(179, 140, 70, 0.35);
-}
-
-.wt-head img {
-  width: 54px;
-  height: 54px;
-  border: 2px solid var(--rar-col, var(--brass));
-}
-
-.wt-body {
-  padding-top: 8px;
-  font-size: 11.5px;
-  color: #ccc3b4;
-  line-height: 1.5;
-}
-
-.wt-passive-title {
-  margin-top: 6px;
-  font-weight: 800;
-  color: var(--brass-hi);
 }
 
 /* ==========================================================================
-   Level 2 Signature Awakening & DNA Essence Imprint Modal (Gothic 3-Card Draft)
+   Click-to-Inspect Soulslike Detail Popup (Anchored Above Clicked Slot!)
+   ========================================================================== */
+.inspect-popup {
+  position: fixed;
+  bottom: calc(122px + var(--safe-b));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(336px, 92vw);
+  padding: 13px 15px 14px;
+  z-index: 18;
+  pointer-events: auto;
+  animation: pop-in 0.12s ease-out;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+}
+
+.pop-head {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(198, 165, 104, 0.28);
+}
+
+.pop-icon {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border: 1px solid var(--pop-col, var(--gold));
+  background: #0a0b10;
+  object-fit: cover;
+}
+
+.pop-title-col {
+  flex: 1;
+  min-width: 0;
+}
+
+.pop-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--pop-col, var(--gold));
+}
+
+.pop-title {
+  margin-top: 1px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #f6ecda;
+}
+
+.pop-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--bone-dim);
+}
+
+.pop-close {
+  cursor: pointer;
+  align-self: flex-start;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 1px solid rgba(198, 165, 104, 0.35);
+  color: var(--bone-dim);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+}
+
+.pop-close:hover {
+  color: var(--gold-hi);
+  border-color: var(--gold-hi);
+}
+
+.pop-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.pop-stat-box {
+  padding: 6px 8px;
+  background: rgba(6, 7, 11, 0.72);
+  border: 1px solid rgba(198, 165, 104, 0.2);
+}
+
+.pop-stat-label {
+  display: block;
+  font-size: 10px;
+  color: var(--bone-dim);
+}
+
+.pop-stat-val {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--gold-hi);
+}
+
+.pop-desc {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #cdc5b7;
+}
+
+.pop-section-title {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(198, 165, 104, 0.22);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+
+.pop-essence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+  max-height: 145px;
+  overflow-y: auto;
+}
+
+.pop-essence-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #d6cec0;
+}
+
+.pop-essence-row b {
+  white-space: nowrap;
+}
+
+.pop-essence-row span {
+  font-size: 10.5px;
+  color: var(--bone-dim);
+  text-align: right;
+}
+
+.pop-rank-row {
+  margin-top: 8px;
+  padding: 7px 9px;
+  background: rgba(6, 7, 11, 0.75);
+  border-left: 2px solid var(--pop-col, var(--gold));
+  font-size: 11.5px;
+  color: #efe5d3;
+  line-height: 1.45;
+}
+
+.pop-rank-next {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--bone-dim);
+}
+
+/* ==========================================================================
+   DNA Essence Draft & End Modals (Warbound Soulslike Style)
    ========================================================================== */
 .arpg-modal {
   position: fixed;
@@ -962,45 +1083,39 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(3, 3, 6, 0.82);
+  background: rgba(3, 4, 7, 0.84);
   pointer-events: auto;
   padding: 16px;
 }
 
 .modal-card {
-  width: min(680px, 94vw);
-  padding: 14px 16px;
+  width: min(670px, 94vw);
+  padding: 22px 24px 24px;
   text-align: center;
-  background:
-    linear-gradient(180deg, rgba(20, 18, 25, 0.88), rgba(9, 9, 13, 0.97)),
-    url('/assets/arpg/ui/stone-surface.jpg') center/cover no-repeat;
-  border: 18px solid transparent;
-  border-image: url('/assets/arpg/ui/gothic-frame.svg') 30 / 18px / 4px stretch;
-  filter: drop-shadow(0 20px 60px rgba(0, 0, 0, 0.96));
 }
 
 .modal-card.compact {
-  width: min(430px, 92vw);
+  width: min(420px, 92vw);
 }
 
 .modal-kicker {
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.16em;
-  color: var(--brass-hi);
-  margin-bottom: 4px;
+  letter-spacing: 0.2em;
+  color: var(--gold);
+  margin-bottom: 5px;
 }
 
 .modal-card h2 {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   font-size: 22px;
   font-weight: 900;
-  letter-spacing: 0.06em;
-  color: #f4ead6;
+  letter-spacing: 0.08em;
+  color: #f6ecda;
 }
 
 .modal-card p {
-  margin: 0 0 16px;
+  margin: 0 0 18px;
   font-size: 13px;
   color: #c2b9a9;
   line-height: 1.55;
@@ -1009,11 +1124,7 @@ body,
 .draft-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-
-.draft-grid.four-col {
-  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
 }
 
 .draft-card {
@@ -1022,40 +1133,34 @@ body,
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 12px 10px;
-  background: linear-gradient(180deg, rgba(24, 22, 30, 0.92), rgba(10, 10, 14, 0.96));
-  border: 2px solid var(--card-col, var(--brass));
-  box-shadow: inset 0 0 16px rgba(0, 0, 0, 0.85), 0 6px 20px rgba(0, 0, 0, 0.75);
+  padding: 14px 12px;
+  background: linear-gradient(180deg, rgba(20, 22, 30, 0.94), rgba(9, 10, 14, 0.97));
+  border: 1px solid var(--card-col, var(--gold));
+  box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.82), 0 8px 22px rgba(0, 0, 0, 0.78);
   color: var(--bone);
   font-family: var(--font-kr);
   transition: transform 0.12s ease, filter 0.12s ease, border-color 0.12s ease;
 }
 
-.draft-card:hover:not(:disabled) {
+.draft-card:hover {
   transform: translateY(-3px);
   filter: brightness(1.14);
-  border-color: var(--brass-hi);
-}
-
-.draft-card:disabled {
-  cursor: not-allowed;
-  opacity: 0.44;
-  filter: grayscale(0.8);
+  border-color: var(--gold-hi);
 }
 
 .draft-card img {
-  width: 62px;
-  height: 62px;
-  border: 2px solid var(--card-col, var(--brass));
-  margin-bottom: 8px;
+  width: 60px;
+  height: 60px;
+  border: 1px solid var(--card-col, var(--gold));
+  margin-bottom: 9px;
   object-fit: cover;
 }
 
 .draft-tag {
   font-size: 10px;
   font-weight: 800;
-  color: var(--card-col, var(--brass-hi));
-  margin-bottom: 2px;
+  color: var(--card-col, var(--gold-hi));
+  margin-bottom: 3px;
 }
 
 .draft-card strong {
@@ -1072,8 +1177,8 @@ body,
 }
 
 .draft-synergy {
-  margin-top: 7px;
-  padding: 2px 7px;
+  margin-top: 8px;
+  padding: 2px 8px;
   font-size: 10px;
   font-weight: 800;
   color: #161006;
@@ -1086,8 +1191,8 @@ body,
   width: 112px;
   height: 112px;
   border-radius: 50%;
-  border: 2px solid rgba(179, 140, 70, 0.55);
-  background: radial-gradient(circle, rgba(20, 18, 24, 0.5), rgba(8, 8, 12, 0.22));
+  border: 1.5px solid rgba(198, 165, 104, 0.55);
+  background: radial-gradient(circle, rgba(20, 21, 28, 0.52), rgba(8, 9, 13, 0.22));
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, -50%);
@@ -1103,13 +1208,13 @@ body,
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #e8c982, #583f18);
-  border: 1px solid #f7e1aa;
+  background: radial-gradient(circle at 35% 35%, #f1dcb1, #614820);
+  border: 1px solid #fff0cc;
   transform: translate(-50%, -50%);
 }
 
 /* ==========================================================================
-   Responsive Mobile Adaptation (390px+ App-Ready)
+   Responsive Mobile Adaptation (390px+ Single-Row App-Ready!)
    ========================================================================== */
 @media (pointer: coarse), (max-width: 860px) {
   .slot-key,
@@ -1118,13 +1223,13 @@ body,
   }
 
   .hud-tl {
-    min-width: 158px;
-    padding: 1px 6px 3px;
+    min-width: 162px;
+    padding: 7px 10px 8px;
   }
 
   .minimap-compass {
-    width: 88px;
-    height: 88px;
+    width: 86px;
+    height: 86px;
   }
 
   .minimap {
@@ -1142,52 +1247,59 @@ body,
     right: 0;
     transform: none;
     justify-content: center;
-    padding: 0 6px;
-    gap: 6px;
-  }
-
-  .weapon-plaque {
-    display: none;
+    padding: 0 4px;
   }
 
   .hp-orb-wrap {
-    width: 56px;
-    height: 56px;
+    width: 78px;
+    height: 78px;
+    margin-right: -8px;
+    margin-bottom: -5px;
   }
 
   .hp-orb-text { font-size: 12px; }
   .hp-orb-text small { font-size: 7px; }
 
   .skill-dock {
-    padding: 1px 3px;
+    padding: 6px 8px 6px 12px;
     gap: 4px;
-    border-width: 10px;
-    border-image-width: 11px;
   }
 
   .skill-slot {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
   }
 
-  .essence-rack {
-    grid-template-columns: repeat(3, 20px);
-    grid-template-rows: repeat(2, 20px);
-    gap: 2px;
-  }
-
-  .essence-socket {
-    width: 20px;
-    height: 20px;
+  .skill-slot.primary-slot {
+    width: 38px;
+    height: 38px;
   }
 
   .dock-sep {
-    height: 28px;
-    margin: 0 1px;
+    height: 26px;
+    margin: 0 2px;
   }
 
-  .draft-grid,
-  .draft-grid.four-col {
+  .essence-rack {
+    gap: 3px;
+  }
+
+  .essence-socket {
+    width: 24px;
+    height: 24px;
+  }
+
+  .essence-rank-badge {
+    font-size: 8px;
+    line-height: 9px;
+    padding: 0 2px;
+  }
+
+  .inspect-popup {
+    bottom: calc(84px + var(--safe-b));
+  }
+
+  .draft-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -69,6 +69,16 @@ export class ArpgAudio {
   private muted = false;
   private lastHitTs = 0;
 
+  // Continuous silky wind-cleaving dual-axe cyclone synthesizer (replaces choppy per-tick swish clicks!)
+  private wwInitialized = false;
+  private wwMasterGain: GainNode | null = null;
+  private wwWhooshFilter: BiquadFilterNode | null = null;
+  private wwEdgeFilter: BiquadFilterNode | null = null;
+  private wwRumbleGain: GainNode | null = null;
+  private wwLfo: OscillatorNode | null = null;
+  private wwLfoDepth: GainNode | null = null;
+  private wwActive = false;
+
   public ensureUnlocked(): void {
     if (!this.ctx) {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -248,9 +258,131 @@ export class ArpgAudio {
     );
   }
 
-  public playWhirlwindTick(): void {
-    this.ensureUnlocked();
-    this.playSample(Math.random() < 0.5 ? 'swish1' : 'swish2', { volume: 0.42, rate: 1.24, jitter: 0.08 });
+  private ensureWhirlwindGraph(): void {
+    if (this.wwInitialized || !this.ctx || !this.dryBus) return;
+    const ctx = this.ctx;
+
+    // Seamless 2.0s pink-ish wind noise buffer
+    const len = Math.floor(ctx.sampleRate * 2.0);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.045;
+        b6 = w * 0.115926;
+      }
+      // Crossfade last 1024 samples with start so loop seam is 100% inaudible
+      const fade = 1024;
+      for (let i = 0; i < fade; i++) {
+        const t = i / fade;
+        data[len - fade + i] = data[len - fade + i] * (1 - t) + data[i] * t;
+      }
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    noise.loop = true;
+
+    // Layer 1: Primary air-cleaving bandpass whoosh swept by rotation-synced LFO
+    const whooshFilter = ctx.createBiquadFilter();
+    whooshFilter.type = 'bandpass';
+    whooshFilter.frequency.value = 540;
+    whooshFilter.Q.value = 2.3;
+
+    const whooshGain = ctx.createGain();
+    whooshGain.gain.value = 0.72;
+
+    // Layer 2: Crisp high-air steel blade cutting edge
+    const edgeFilter = ctx.createBiquadFilter();
+    edgeFilter.type = 'bandpass';
+    edgeFilter.frequency.value = 1850;
+    edgeFilter.Q.value = 3.2;
+
+    const edgeGain = ctx.createGain();
+    edgeGain.gain.value = 0.24;
+
+    // Layer 3: Progressive tornado wind rumble (quiet at Stage 0, builds as Whirlwind evolves!)
+    const rumbleFilter = ctx.createBiquadFilter();
+    rumbleFilter.type = 'lowpass';
+    rumbleFilter.frequency.value = 165;
+
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.value = 0.06;
+
+    // Rotation LFO driving smooth WHOOSH-WHOOSH-WHOOSH frequency sweep (ZERO clicking!)
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 3.8;
+
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 250;
+
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(whooshFilter.frequency);
+    lfoDepth.connect(edgeFilter.frequency);
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0.0001;
+
+    noise.connect(whooshFilter);
+    whooshFilter.connect(whooshGain);
+    whooshGain.connect(masterGain);
+
+    noise.connect(edgeFilter);
+    edgeFilter.connect(edgeGain);
+    edgeGain.connect(masterGain);
+
+    noise.connect(rumbleFilter);
+    rumbleFilter.connect(rumbleGain);
+    rumbleGain.connect(masterGain);
+
+    masterGain.connect(this.dryBus);
+    if (this.reverbBus) masterGain.connect(this.reverbBus);
+
+    noise.start();
+    lfo.start();
+
+    this.wwMasterGain = masterGain;
+    this.wwWhooshFilter = whooshFilter;
+    this.wwEdgeFilter = edgeFilter;
+    this.wwRumbleGain = rumbleGain;
+    this.wwLfo = lfo;
+    this.wwLfoDepth = lfoDepth;
+    this.wwInitialized = true;
+  }
+
+  /** Smooth continuous wind-cleaving dual-axe Whirlwind sound (no percussive clicking!) */
+  public updateWhirlwindAudio(active: boolean, spinRateMult: number, evolutionPower: number): void {
+    if (active) {
+      this.ensureUnlocked();
+      this.ensureWhirlwindGraph();
+    }
+    if (!this.ctx || !this.wwMasterGain || !this.wwWhooshFilter || !this.wwEdgeFilter || !this.wwRumbleGain || !this.wwLfo || !this.wwLfoDepth) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    if (active && !this.muted) {
+      const powerNorm = Math.min(1, evolutionPower / 8);
+      const targetVol = 0.36 + powerNorm * 0.16;
+      this.wwMasterGain.gain.setTargetAtTime(targetVol, now, 0.045);
+      this.wwLfo.frequency.setTargetAtTime(3.8 * Math.min(2.0, spinRateMult), now, 0.08);
+      this.wwLfoDepth.gain.setTargetAtTime(240 + powerNorm * 140, now, 0.08);
+      this.wwWhooshFilter.frequency.setTargetAtTime(520 * Math.sqrt(spinRateMult) + powerNorm * 120, now, 0.08);
+      this.wwEdgeFilter.frequency.setTargetAtTime(1780 * Math.sqrt(spinRateMult), now, 0.08);
+      this.wwRumbleGain.gain.setTargetAtTime(0.06 + powerNorm * 0.28, now, 0.12);
+      this.wwActive = true;
+    } else if (this.wwActive || !active) {
+      this.wwMasterGain.gain.setTargetAtTime(0.0001, now, 0.09);
+      this.wwActive = false;
+    }
   }
 
   public playGravePull(): void {
